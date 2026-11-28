@@ -1,10 +1,12 @@
 package com.skillforge.institution.runtime;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.skillforge.core.workflow.execution.StateMachineEngine;
 import com.skillforge.core.workflow.execution.WorkflowParser;
 import com.skillforge.core.workflow.runtime.SdkWorkflowPortal;
 import com.skillforge.runtime.adapter.jdbc.session.JdbcWorkflowPolicy;
 import com.skillforge.core.workflow.integration.runtime.workflow.JdbcWorkflowBindings;
+import com.skillforge.runtime.api.TypedPayload;
 import com.skillforge.runtime.api.port.WorkflowPortal;
 import com.skillforge.runtime.starter.AgentRuntimePayloadValidation;
 import java.time.Clock;
@@ -65,7 +67,18 @@ public class AgentRuntimeWorkflowConfiguration {
                 engine,
                 parser,
                 nodes,
-                call -> payloads.accepts(call.parameters()),
+                call -> {
+                    var binding = bindings.find(call.executionRef().tenantId(), call.target());
+                    if (binding.isEmpty()) return false;
+                    try {
+                        var descriptor = json.readTree(binding.get().descriptorJson());
+                        var schema = descriptor == null ? null : descriptor.get("input_schema");
+                        return schema != null && schema.isObject() && payloads.accepts(
+                                new TypedPayload("json-schema", json.writeValueAsString(schema)), call.parameters());
+                    } catch (JsonProcessingException rejected) {
+                        return false;
+                    }
+                },
                 call -> payloads.accepts(call.response()),
                 (binding, output) -> {
                     if(!AgentRuntimeHostContracts.WORKFLOW_OUTPUT_SCHEMA.equals(output.schemaId()))return false;

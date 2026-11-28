@@ -37,8 +37,13 @@ import com.skillforge.runtime.api.RunRef;
 import com.skillforge.runtime.api.TenantId;
 import com.skillforge.runtime.starter.AgentRuntimeProperties;
 import com.skillforge.runtime.api.port.ModelPort;
+import com.skillforge.runtime.api.port.RetryMode;
+import com.skillforge.runtime.api.port.WorkflowPortal.WorkflowResult;
+import com.skillforge.runtime.core.CoreRuntime;
 import com.skillforge.runtime.json.CodecLimits;
 import com.skillforge.runtime.session.AgentExecutionCodec;
+import com.skillforge.runtime.session.SessionExecutionWorkflows;
+import com.skillforge.runtime.session.SessionRuntimePayloads;
 import com.skillforge.runtime.session.spi.ExecutionStore;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
@@ -56,7 +61,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.BooleanSupplier;
-import java.util.regex.Pattern;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -142,6 +146,8 @@ class ChatWorkflowRuntimeE2ETest extends AbstractIntegrationTest {
             var session = new SessionDO();
             session.setId(SnowflakeIds.nextId()); session.setSessionId(sessionId); session.setTenantId(tenant);
             session.setEndUserId(userId); session.setAgentId(agent.getId()); session.setMessageCount(0);
+            session.setOriginKind("native"); session.setActorRef("member:" + member.getId());
+            session.setResponsibilityRef("tenant:" + tenantId);
             session.setLastEventId(0L); session.setMetadata(Map.of()); session.setCreatedAt(Instant.now());
             session.setUpdatedAt(Instant.now()); sessions.insert(session);
             String workflowId = "workflow-" + inputId;
@@ -177,45 +183,57 @@ class ChatWorkflowRuntimeE2ETest extends AbstractIntegrationTest {
         assertFalse(token.isBlank());
         var first = post("/api/v1/chat/sync", chat(inputId));
         assertEquals(200, first.statusCode(), first.body());
-        await("Workflow human_input and Session suspension", () -> count("agent_runtime_runs", "status = 'SUSPENDED'") == 1
+        assertEquals("run:" + inputId, mapper.readTree(first.body()).path("data").path("execution_id").asText(), first.body());
+        await("Workflow human_input and Session suspension", () -> count("agent_runtime_execution_runs", "status = 'SUSPENDED'") == 1
                 && count("agent_runtime_executions", "state = 'WAITING_HITL'") == 1
-                && count("agent_runtime_session_events", "event_type = 'run.suspended'") == 1);
-        var event = rows("select payload_canonical_json from agent_runtime_session_events where tenant_id = ? and run_id = ? "
-                + "and event_type = 'run.suspended' order by session_sequence").getLast();
-        JsonNode suspended = mapper.readTree(event.get("payload_canonical_json").toString()).path("outcome");
-        assertEquals("WORKFLOW_HITL", suspended.path("reason").asText());
+                && count("agent_runtime_execution_events", "type = 'execution.waiting'") == 1);
+        var run = new RunRef(new TenantId(tenantId), "run:" + inputId);
+        var waitingRun = executionStore.load(run).orElseThrow();
+        var waiting = executionStore.waiting(run, waitingRun.waiting().orElseThrow()).orElseThrow();
+        assertEquals(ExecutionStore.WaitKind.WORKFLOW, waiting.kind());
+        var workflowWait = assertInstanceOf(ExecutionStore.WorkflowWait.class, waiting.internal().orElseThrow());
         var execution = rows("select execution_id, execution_revision, waiting_suspend_ref, waiting_action_key "
                 + "from agent_runtime_executions where tenant_id = ? and run_id = ?").getFirst();
-        assertEquals(suspended.path("suspendRef").asText(), execution.get("waiting_suspend_ref"));
+        assertEquals(workflowWait.execution().executionId(), execution.get("execution_id"));
+        assertEquals(workflowWait.suspendRef(), execution.get("waiting_suspend_ref"));
         assertEquals(List.of("dispatch"), provider.kinds);
         var suspendedHistory = history();
+        assertEquals(1, suspendedHistory.path("pending_interactions").size(), suspendedHistory.toString());
+        var interaction = suspendedHistory.path("pending_interactions").get(0);
+        assertEquals("workflow_input", interaction.path("interaction_type").asText());
+        assertEquals(workflowWait.execution().executionId(), interaction.path("workflow_execution_id").asText());
+        assertEquals(workflowWait.suspendRef(), interaction.path("suspend_ref").asText());
         var commentary = nativeCommentary(suspendedHistory);
         var ordinary = chat("ordinary-" + inputId);
         ordinary.put("content", List.of(Map.of("type", "text", "text", "ordinary-chat-only")));
         assertEquals(200, post("/api/v1/chat/sync", ordinary).statusCode());
         await("ordinary chat completes while original Workflow waits", () -> queryCount(jdbc, tenantId,
-                "select count(*) from agent_runtime_runs where tenant_id=? and run_id=? and status='COMPLETED'",
+                "select count(*) from agent_runtime_execution_runs where tenant_id=? and run_id=? and status='COMPLETED'",
                 tenantId, "run:ordinary-" + inputId) == 1);
-        assertEquals(1, count("agent_runtime_runs", "status='SUSPENDED'"));
+        assertTrue(executionStore.actions(new RunRef(new TenantId(tenantId), "run:ordinary-" + inputId), 0, 100)
+                .stream().noneMatch(action -> action.kind() == ExecutionStore.Kind.WORKFLOW));
+        assertEquals(1, count("agent_runtime_execution_runs", "status='SUSPENDED'"));
         var reply = chat("reply-" + inputId);
         reply.put("hitl_response", Map.of("execution_id", "run:" + inputId,
-                "suspend_ref", suspended.path("suspendRef").asText(),
-                "checkpoint_revision", suspended.path("checkpointRevision").asText(),
-                "expected_revision", execution.get("execution_revision").toString(),
-                "action", execution.get("waiting_action_key").toString(),
-                "response", Map.of("schema_id", "application/json", "canonical_json", "{\"action\":\"confirm\"}")));
+                "run_revision", interaction.path("run_revision").asText(),
+                "workflow_input", Map.of("wait", mapper.convertValue(interaction.path("tool_wait"), Map.class),
+                        "execution_ref", interaction.path("workflow_execution_id").asText(),
+                        "suspend_ref", interaction.path("suspend_ref").asText(),
+                        "execution_revision", interaction.path("execution_revision").asText(),
+                        "action_key", interaction.path("resume_action_key").asText(),
+                        "response", Map.of("schema_id", "application/json", "canonical_json", "{\"action\":\"confirm\"}"))));
         var resumed = post("/api/v1/chat/sync", reply);
         assertEquals(200, resumed.statusCode(), resumed.body());
-        // Run 终态 publication 的提交与 SessionLog 投影分属两个阶段，历史回答以已投影的终态事件为准。
-        await("Workflow completion, final response and committed Session event", () -> count("agent_runtime_runs", "status = 'COMPLETED'") == 1
+        await("Workflow completion, final response and committed execution event", () -> count("agent_runtime_execution_runs", "status = 'COMPLETED'") == 1
                 && count("agent_runtime_executions", "state = 'COMPLETED'") == 1 && provider.kinds.size() == 3
-                && count("agent_runtime_session_events", "event_type = 'run.resumed'") == 1
-                && count("agent_runtime_session_events", "event_type = 'run.completed'") == 1);
+                && count("agent_runtime_execution_waits", "input_id IS NOT NULL AND continuation_attempt IS NOT NULL") == 1
+                && count("agent_runtime_execution_events", "type = 'execution.completed'") == 1);
         assertEquals(List.of("dispatch", "ordinary", "respond"), provider.kinds);
         assertTrue(provider.sawWorkflowCompletion, "final response must receive the committed Workflow completion observation");
         assertEquals(1, rows("select execution_id from agent_runtime_executions where tenant_id = ? and run_id = ?").size());
-        assertEquals(1, rows("select event_id from agent_runtime_session_events where tenant_id = ? and run_id = ? "
-                + "and event_type = 'run.resumed'").size());
+        var accepted = executionStore.waiting(run, waiting.reference()).orElseThrow();
+        assertEquals(new InputId("reply-" + inputId), accepted.acceptedResponse().orElseThrow().input());
+        assertTrue(accepted.continuationAttempt().isPresent());
         var completedHistory = history();
         var finalReply = finalReply(completedHistory);
         assertEquals("final", finalReply.path("metadata").path("phase").asText(), completedHistory.toString());
@@ -226,18 +244,86 @@ class ChatWorkflowRuntimeE2ETest extends AbstractIntegrationTest {
         assertEquals(inputId, finalReply.path("metadata").path("root_input_id").asText());
         assertEquals(commentary, nativeCommentary(completedHistory));
         int modelCallsBeforeHistoryReplay = provider.kinds.size();
-        long workflowResumesBeforeHistoryReplay = count("agent_runtime_actions", "action_kind = 'workflow.resume'");
+        long workflowResumesBeforeHistoryReplay = count("agent_runtime_execution_attempts", "continuation_generation IS NOT NULL");
         var rebuiltHistory = history();
         assertEquals(completedHistory.path("processes"), rebuiltHistory.path("processes"));
         assertEquals(completedHistory.path("messages"), rebuiltHistory.path("messages"));
         assertEquals(commentary, nativeCommentary(rebuiltHistory));
         assertEquals(finalReply, finalReply(rebuiltHistory));
         assertEquals(modelCallsBeforeHistoryReplay, provider.kinds.size());
-        assertEquals(workflowResumesBeforeHistoryReplay, count("agent_runtime_actions", "action_kind = 'workflow.resume'"));
+        assertEquals(workflowResumesBeforeHistoryReplay, count("agent_runtime_execution_attempts", "continuation_generation IS NOT NULL"));
         var replay = post("/api/v1/chat/sync", reply);
         assertEquals(200, replay.statusCode(), replay.body());
         assertEquals(List.of("dispatch", "ordinary", "respond"), provider.kinds);
-        assertEquals(1, count("agent_runtime_actions", "action_kind = 'workflow.resume'"));
+        assertEquals(1, count("agent_runtime_execution_attempts", "continuation_generation IS NOT NULL"));
+        assertEquals(accepted, executionStore.waiting(run, waiting.reference()).orElseThrow());
+    }
+
+    @Test
+    void invalidWorkflowInputReturnsOriginalFailureWithoutCreatingExecutionOrHumanWait() throws Exception {
+        var login = post("/api/v1/auth/login", Map.of("tenant_slug", slug, "username", "workflow-admin", "password", PASSWORD));
+        assertEquals(200, login.statusCode(), login.body());
+        token = mapper.readTree(login.body()).path("data").path("access_token").asText();
+        assertFalse(token.isBlank());
+        String invalidInput = "这条输入不满足已发布工作流要求";
+        var body = chat(inputId);
+        body.put("content", List.of(Map.of("type", "text", "text", invalidInput)));
+        var response = post("/api/v1/chat/sync", body);
+        assertEquals(200, response.statusCode(), response.body());
+        assertEquals("run:" + inputId, mapper.readTree(response.body()).path("data").path("execution_id").asText(), response.body());
+        await("rejected Workflow dispatch returns a final response without execution", () ->
+                count("agent_runtime_executions", "1=1") > 0
+                        || count("agent_runtime_execution_events", "type = 'execution.completed'") == 1);
+        assertEquals(0, count("agent_runtime_executions", "1=1"), "invalid input must be rejected before Execution creation");
+        assertEquals(0, count("agent_runtime_execution_waits", "1=1"));
+        assertEquals(0, count("agent_runtime_execution_events", "type = 'execution.waiting'"));
+        assertEquals(1, count("agent_runtime_execution_runs", "status = 'COMPLETED'"));
+        assertEquals(List.of("dispatch", "rejected"), provider.kinds);
+
+        var run = new RunRef(new TenantId(tenantId), "run:" + inputId);
+        assertTrue(executionStore.load(run).orElseThrow().waiting().isEmpty());
+        var actions = executionStore.actions(run, 0, 100);
+        assertEquals(2, actions.stream().filter(action -> action.kind() == ExecutionStore.Kind.MODEL).count());
+        var workflowActions = actions.stream().filter(action -> action.kind() == ExecutionStore.Kind.WORKFLOW).toList();
+        assertEquals(1, workflowActions.size());
+        var action = workflowActions.getFirst();
+        var attempt = executionStore.attempt(run, action.selectedAttempt().orElseThrow()).orElseThrow();
+        assertEquals(ExecutionStore.ResultKind.FAILED, attempt.resultKind().orElseThrow());
+        assertEquals(action.reference(), attempt.action());
+        assertEquals(action.request(), attempt.request());
+        var limits = new CodecLimits(properties.getMaxPayloadCodeUnits(), properties.getMaxPayloadNodes(), properties.getMaxPayloadDepth());
+        var codec = new AgentExecutionCodec(limits);
+        var workflows = new SessionExecutionWorkflows(limits);
+        var requestMaterial = executionStore.material(run.tenantId(), attempt.request()).orElseThrow();
+        var dispatch = assertInstanceOf(SessionExecutionWorkflows.Dispatch.class, workflows.decode(requestMaterial.content()));
+        assertEquals(invalidInput, mapper.readTree(dispatch.parameters().canonicalJson()).path("user_input").asText());
+        assertEquals(inputId, dispatch.snapshot().inputId().value());
+        assertEquals(action.target(), dispatch.target().handle().value());
+        var resultMaterial = executionStore.material(run.tenantId(), attempt.result().orElseThrow()).orElseThrow();
+        var envelope = workflows.decodeResult(resultMaterial.content());
+        assertTrue(envelope.waiting().isEmpty());
+        assertTrue(envelope.human().isEmpty());
+        var payloads = new SessionRuntimePayloads();
+        var outcomes = new CoreRuntime(limits, payloads).portalResults(payloads, payloads, payloads);
+        var failed = assertInstanceOf(WorkflowResult.Failed.class,
+                outcomes.decodeWorkflow(codec.decodeOutcome(envelope.outcome()), dispatch.callKind()));
+        assertEquals(dispatch.executionRef(), failed.executionRef());
+        assertTrue(failed.revision().isEmpty());
+        assertEquals("workflow_parameters_rejected", failed.failure().reasonCode());
+        assertEquals(RetryMode.NONE, failed.failure().retryMode());
+        assertEquals("workflow:" + dispatch.executionRef().executionId(), failed.failure().resultRef().value());
+        assertEquals(dispatch.callId(), provider.rejectedCallId);
+        assertNotNull(provider.rejectedReceipt);
+        assertEquals(dispatch.executionRef().executionId(), provider.rejectedReceipt.path("executionId").asText());
+
+        var rejectedHistory = history();
+        assertEquals(0, rejectedHistory.path("pending_interactions").size());
+        assertEquals("工作流输入不符合要求，本次未执行。", finalReply(rejectedHistory).path("content").asText());
+        assertEquals(1, java.util.stream.StreamSupport.stream(rejectedHistory.path("messages").spliterator(), false)
+                .filter(message -> "user".equals(message.path("role").asText())
+                        && invalidInput.equals(message.path("content").asText())).count());
+        assertEquals(1, queryCount(jdbc, tenantId,
+                "select count(*) from agent_runtime_execution_runs where tenant_id = ? and input_id = ?", tenantId, inputId));
     }
 
     private JsonNode history() throws Exception {
@@ -315,16 +401,17 @@ class ChatWorkflowRuntimeE2ETest extends AbstractIntegrationTest {
             if (condition.getAsBoolean()) return;
             Thread.sleep(100);
         }
-        fail(label + "; models=" + provider.kinds + "; runs=" + rows("select status, run_revision from agent_runtime_runs where tenant_id = ? and run_id = ?")
+        fail(label + "; models=" + provider.kinds + "; runs=" + rows("select status, revision, phase from agent_runtime_execution_runs where tenant_id = ? and run_id = ?")
                 + "; executions=" + rows("select state, reason_code from agent_runtime_executions where tenant_id = ? and run_id = ?")
-                + "; actions=" + rows("select action_kind, state, reason_code from agent_runtime_actions where tenant_id = ? and run_id = ?")
-                + "; inbox=" + queryRows(jdbc, tenantId,
-                        "select input_id,status,reason_code,attempts from agent_runtime_session_inbox where tenant_id = ?", tenantId));
+                + "; actions=" + rows("select kind, status, target_handle from agent_runtime_execution_actions where tenant_id = ? and run_id = ?"));
     }
 
     private static Map<String, Object> definition() {
         return Map.of("version", "1.0", "entry", "start", "meta", Map.of("display_name", "Workflow HITL E2E",
-                "capability", Map.of("model_invocable", true, "user_invocable", true, "input_schema", Map.of(),
+                "capability", Map.of("model_invocable", true, "user_invocable", true, "input_schema", Map.of(
+                        "type", "object", "required", List.of("user_input"), "properties", Map.of(
+                                "user_input", Map.of("type", "string", "enum", List.of("请执行工作流并等待我的确认")),
+                                "extraParameters", Map.of("type", "object"))),
                         "output_schema", Map.of(), "supports_hitl", true, "export_fields", List.of("messages"),
                         "timeout_ms", 300_000, "concurrency_safe", true)),
                 "nodes", List.of(Map.of("id", "start", "type", "start", "name", "开始"),
@@ -344,6 +431,8 @@ class ChatWorkflowRuntimeE2ETest extends AbstractIntegrationTest {
         private final HttpServer server;
         private final CopyOnWriteArrayList<String> kinds = new CopyOnWriteArrayList<>();
         private volatile boolean sawWorkflowCompletion;
+        private volatile String rejectedCallId;
+        private volatile JsonNode rejectedReceipt;
         private WorkflowModel(ObjectMapper mapper) throws IOException {
             this.mapper = mapper;
             server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
@@ -354,13 +443,37 @@ class ChatWorkflowRuntimeE2ETest extends AbstractIntegrationTest {
             try (var input = exchange.getRequestBody()) { request = mapper.readTree(input); }
             String messages = request.path("messages").toString();
             boolean completed = false;
+            String workflowCallId = null;
+            for (JsonNode message : request.path("messages")) {
+                if (!"assistant".equals(message.path("role").asText())) continue;
+                for (JsonNode call : message.path("tool_calls")) {
+                    if ("run_workflow".equals(call.path("function").path("name").asText()))
+                        workflowCallId = call.path("id").asText();
+                }
+            }
+            JsonNode rejected = null;
             for (JsonNode message : request.path("messages")) {
                 String content = message.path("content").asText();
                 if ("tool".equals(message.path("role").asText()) && content.contains("workflow-fixture-completed")) completed = true;
+                if (workflowCallId != null && "tool".equals(message.path("role").asText())
+                        && workflowCallId.equals(message.path("tool_call_id").asText())) {
+                    var receipt = mapper.readTree(content.substring(content.lastIndexOf('\n') + 1));
+                    if ("failed".equals(receipt.path("status").asText())) {
+                        if (rejected != null || !"workflow_parameters_rejected".equals(receipt.path("reasonCode").asText())
+                                || !receipt.path("revision").isNull() || receipt.path("executionId").asText().isBlank())
+                            throw new IOException("unexpected_workflow_rejection_receipt");
+                        rejected = receipt;
+                    }
+                }
             }
             Map<String, Object> assistant;
             String finish = "stop";
-            if (completed) {
+            if (rejected != null) {
+                rejectedCallId = workflowCallId;
+                rejectedReceipt = rejected;
+                kinds.add("rejected");
+                assistant = Map.of("role", "assistant", "content", "工作流输入不符合要求，本次未执行。");
+            } else if (completed) {
                 sawWorkflowCompletion = true;
                 kinds.add("respond");
                 assistant = Map.of("role", "assistant", "content", "工作流已确认完成");
@@ -368,17 +481,17 @@ class ChatWorkflowRuntimeE2ETest extends AbstractIntegrationTest {
                 kinds.add("ordinary");
                 assistant = Map.of("role", "assistant", "content", "你好");
             } else {
-                var handle = Pattern.compile("workflow:[0-9]+").matcher(messages);
-                if (!handle.find()) throw new IOException("published workflow handle missing from model context");
-                kinds.add("dispatch");
-                var decision = Map.of("handle", handle.group(), "commentary", "正在发起工作流确认");
-                String wire = null;
+                JsonNode handles = null;
                 for (var tool : request.path("tools")) {
-                    if (tool.path("function").path("name").asText().equals("run_workflow")) wire = "run_workflow";
+                    if (tool.path("function").path("name").asText().equals("run_workflow"))
+                        handles = tool.path("function").path("parameters").path("properties").path("handle").path("enum");
                 }
-                if (wire == null) throw new IOException("native run_workflow tool missing");
+                if (handles == null || handles.size() != 1 || !handles.get(0).isTextual())
+                    throw new IOException("single published workflow handle missing from native tool");
+                kinds.add("dispatch");
+                var decision = Map.of("handle", handles.get(0).asText(), "commentary", "正在发起工作流确认");
                 assistant = Map.of("role", "assistant", "content", "正在发起工作流确认", "tool_calls", List.of(Map.of(
-                        "id", "workflow-fixture-call", "type", "function", "function", Map.of("name", wire,
+                        "id", "workflow-fixture-call", "type", "function", "function", Map.of("name", "run_workflow",
                                 "arguments", mapper.writeValueAsString(decision)))));
                 finish = "tool_calls";
             }
