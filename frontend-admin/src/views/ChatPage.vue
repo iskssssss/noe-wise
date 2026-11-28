@@ -343,7 +343,11 @@
                 :loading="busy"
                 @click="respond('keep_planning')"
                 >继续规划</ElButton
-              ><ElButton v-else type="primary" native-type="submit" :loading="busy"
+              ><ElButton
+                v-else-if="!pendingWorkflowCard"
+                type="primary"
+                native-type="submit"
+                :loading="busy"
                 >提交回复</ElButton
               ><ElButton
                 v-for="action in pendingActions"
@@ -1363,6 +1367,14 @@ useUnsavedChanges({
 const pendingActions = computed(() =>
   pending.value?.card && 'actions' in pending.value.card ? (pending.value.card.actions ?? []) : []
 )
+const pendingWorkflowCard = computed(
+  () =>
+    pending.value &&
+    'suspend_ref' in pending.value &&
+    pending.value.suspend_ref &&
+    pendingActions.value.length > 0 &&
+    (pending.value.card?.type === 'confirm' || pending.value.card?.type === 'select')
+)
 const connectionLabels: Record<string, string> = {
   [CHAT_CONNECTION_STATES.CONNECTED]: '已连接',
   [CHAT_CONNECTION_STATES.RECONNECTING]: '正在重连',
@@ -2219,7 +2231,11 @@ async function respond(action?: string | Event) {
     const value = pending.value
     if (!value) return
     const draftKey = pendingKey.value
+    const selectedAction = pendingActions.value.find((item) => (item.id || item.type) === action)
+    // 工作流卡片必须显式选择；表单提交不能猜测菜单项或确认动作。
+    if (pendingWorkflowCard.value && !selectedAction) return
     let response: ChatHitlResponse
+    let replyText: string | undefined
     if (value.interaction_type === 'plan_review') {
       response = {
         ...value,
@@ -2274,10 +2290,17 @@ async function respond(action?: string | Event) {
           action_key: value.resume_action_key,
           response: {
             schema_id: 'application/json',
-            canonical_json: JSON.stringify({ action: 'confirm', response: pendingText.value })
+            canonical_json: JSON.stringify({
+              action: selectedAction?.id || selectedAction?.type || 'confirm',
+              response: pendingText.value
+            })
           }
         }
       }
+      const label = selectedAction?.label.trim() || selectedAction?.id || '提交回复'
+      replyText = pendingWorkflowCard.value
+        ? `已选择：${label}${pendingText.value.trim() ? `\n${pendingText.value}` : ''}`
+        : pendingText.value
     }
     await dispatchInput({
       unknown: false,
@@ -2287,6 +2310,7 @@ async function respond(action?: string | Event) {
         session_id: sessionId.value,
         ...selectedTarget(),
         client_message_id: crypto.randomUUID(),
+        ...(replyText?.trim() ? { content: [{ type: 'text' as const, text: replyText }] } : {}),
         hitl_response: response,
         context: { end_user_id: endUserId.value }
       }

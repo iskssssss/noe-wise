@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { ElSelect, ElInput, ElInputNumber, ElFormItem } from 'element-plus'
 import ChatPage from './ChatPage.vue'
+import type { HITLCard, RuntimePendingInteraction } from '../api'
 vi.mock('../stores/auth', () => ({
   useAuthStore: () => ({
     identityVersion: 1,
@@ -1497,6 +1498,218 @@ describe('已加载历史分页与最新消息合并', () => {
       expect.stringContaining('乙尾页')
     ])
     expect(wrapper.text()).not.toContain('甲')
+  })
+})
+
+describe('工作流待办回复历史与明确选择', () => {
+  const actions = [
+    { id: 'revise', label: '返回修改' },
+    { id: 'publish', label: '确认发布' }
+  ]
+  function waiting(card?: HITLCard, generation = '7'): RuntimePendingInteraction {
+    return {
+      execution_id: 'workflow-run',
+      interaction_type: 'workflow_input',
+      run_revision: '9007199254740993',
+      tool_wait: { action_id: 'workflow-action', generation },
+      workflow_execution_id: 'workflow-execution',
+      suspend_ref: 'workflow-suspend',
+      execution_revision: '9007199254740995',
+      resume_action_key: 'workflow-choice',
+      question: '请补充处理要求',
+      ...(card ? { card } : {})
+    }
+  }
+  const card = (type = 'select'): HITLCard => ({
+    card_id: 'workflow-card',
+    type,
+    title: '审核处理方式',
+    body: '请选择如何处理当前成果',
+    actions
+  })
+  async function click(label: string) {
+    const button = wrapper.findAll('button').find((item) => item.text() === label)
+    expect(button, `应显示操作“${label}”`).toBeDefined()
+    await button!.trigger('click')
+    await flushPromises()
+  }
+
+  it('无补充文字的确认卡提交原action和可读选择内容', async () => {
+    mocks.history.mockResolvedValueOnce({
+      ...history('A'),
+      pending_interactions: [
+        waiting({ ...card('confirm'), actions: [{ id: 'approve', label: '  确认发布  ' }] })
+      ]
+    })
+    mocks.submit.mockResolvedValue({ status: 'accepted', session_id: 'A' })
+    const { input } = await setup()
+    await click('确认发布')
+    expect(mocks.submit).toHaveBeenCalledOnce()
+    expect(mocks.submit.mock.calls[0]![0]).toMatchObject({
+      content: [{ type: 'text', text: '已选择：确认发布' }],
+      hitl_response: {
+        workflow_input: {
+          response: {
+            schema_id: 'application/json',
+            canonical_json: '{"action":"approve","response":""}'
+          }
+        }
+      }
+    })
+    expect(wrapper.find('.pending-card').exists()).toBe(false)
+    expect(input.props('modelValue')).toBe('未发送草稿')
+  })
+
+  it.each(actions)('多项选择 $id 保留准确action、原标签与未裁剪补充', async (selected) => {
+    mocks.history.mockResolvedValueOnce({
+      ...history('A'),
+      pending_interactions: [waiting(card())]
+    })
+    mocks.submit.mockResolvedValue({ status: 'accepted', session_id: 'A' })
+    await setup()
+    const reply = '  请核对订单\n保留这一行  '
+    await wrapper.get('.pending-card textarea').setValue(reply)
+    await click(selected.label)
+    expect(mocks.submit).toHaveBeenCalledOnce()
+    expect(mocks.submit.mock.calls[0]![0]).toMatchObject({
+      session_id: 'A',
+      agent_id: '101',
+      content: [{ type: 'text', text: `已选择：${selected.label}\n${reply}` }],
+      hitl_response: {
+        execution_id: 'workflow-run',
+        run_revision: '9007199254740993',
+        workflow_input: {
+          wait: { action_id: 'workflow-action', generation: '7' },
+          execution_ref: 'workflow-execution',
+          suspend_ref: 'workflow-suspend',
+          execution_revision: '9007199254740995',
+          action_key: 'workflow-choice',
+          response: {
+            schema_id: 'application/json',
+            canonical_json: JSON.stringify({ action: selected.id, response: reply })
+          }
+        }
+      }
+    })
+  })
+
+  it.each(['confirm', 'select'])(
+    '%s卡有明确动作时表单提交不能隐式选择，也不显示通用提交',
+    async (type) => {
+      mocks.history.mockResolvedValueOnce({
+        ...history('A'),
+        pending_interactions: [waiting(card(type))]
+      })
+      mocks.submit.mockResolvedValue({ status: 'accepted', session_id: 'A' })
+      await setup()
+      await wrapper.get('.pending-card textarea').setValue('仍在编辑补充')
+      await wrapper.get('.pending-card form').trigger('submit')
+      await flushPromises()
+      expect(mocks.submit).not.toHaveBeenCalled()
+      expect(wrapper.get('.pending-card textarea').element).toHaveProperty('value', '仍在编辑补充')
+      expect(
+        wrapper
+          .get('.pending-card')
+          .findAll('button')
+          .map((button) => button.text())
+      ).not.toContain('提交回复')
+    }
+  )
+
+  it('工作流无actions的confirm文字输入保留原文，不增加选择标签', async () => {
+    mocks.history.mockResolvedValueOnce({
+      ...history('A'),
+      pending_interactions: [
+        waiting({ card_id: 'workflow-human-input', type: 'confirm', title: '请补充处理要求' })
+      ]
+    })
+    mocks.submit.mockResolvedValue({ status: 'accepted', session_id: 'A' })
+    const { input } = await setup()
+    const reply = '  预约日期改为周五\n请保留原联系人  '
+    await wrapper.get('.pending-card textarea').setValue(reply)
+    await wrapper.get('.pending-card form').trigger('submit')
+    await flushPromises()
+    const body = mocks.submit.mock.calls[0]![0]
+    expect(body.content).toEqual([{ type: 'text', text: reply }])
+    expect(JSON.parse(body.hitl_response.workflow_input.response.canonical_json).response).toBe(
+      reply
+    )
+    expect(input.props('modelValue')).toBe('未发送草稿')
+  })
+
+  it('普通补充待办即使含选择卡actions也保留原通用提交契约', async () => {
+    mocks.history.mockResolvedValueOnce({
+      ...history('A'),
+      pending_interactions: [
+        {
+          execution_id: 'human-run',
+          interaction_type: 'user_input',
+          run_revision: '5',
+          tool_wait: { action_id: 'human-action', generation: '1' },
+          question: '补充任务要求',
+          card: card()
+        }
+      ]
+    })
+    mocks.submit.mockResolvedValue({ status: 'accepted', session_id: 'A' })
+    await setup()
+    await wrapper.get('.pending-card textarea').setValue('保留普通补充')
+    await click('提交回复')
+    expect(mocks.submit.mock.calls[0]![0].hitl_response).toEqual({
+      execution_id: 'human-run',
+      run_revision: '5',
+      human_input: { wait: { action_id: 'human-action', generation: '1' }, text: '保留普通补充' }
+    })
+    expect(mocks.submit.mock.calls[0]![0]).not.toHaveProperty('content')
+  })
+
+  it('选择回复UNKNOWN显式重试完整原body，新等待与普通消息草稿均保留', async () => {
+    mocks.history.mockResolvedValueOnce({
+      ...history('A'),
+      pending_interactions: [waiting(card())]
+    })
+    mocks.submit.mockRejectedValueOnce(new TypeError('受理响应丢失'))
+    const { input } = await setup()
+    const reply = '退回后保留这段说明'
+    await wrapper.get('.pending-card textarea').setValue(reply)
+    await click('返回修改')
+    const original = structuredClone(mocks.submit.mock.calls[0]![0])
+    expect(original.content).toEqual([{ type: 'text', text: `已选择：返回修改\n${reply}` }])
+    expect(JSON.parse(original.hitl_response.workflow_input.response.canonical_json)).toEqual({
+      action: 'revise',
+      response: reply
+    })
+    expect(wrapper.text()).toContain('本次回复受理结果尚未确认')
+    expect(wrapper.get('.pending-card textarea').element).toHaveProperty('value', reply)
+    expect(input.props('modelValue')).toBe('未发送草稿')
+    expect(JSON.parse(sessionStorage.getItem('skillforge.chat-input:1:member-1')!).body).toEqual(
+      original
+    )
+
+    const nextHistory = {
+      ...history('A'),
+      pending_interactions: [waiting({ ...card(), title: '下一次工作流等待' }, '8')]
+    }
+    mocks.history.mockResolvedValueOnce(nextHistory)
+    await click('核对原回复受理')
+    expect(mocks.submit).toHaveBeenCalledOnce()
+    expect(wrapper.text()).toContain('本次回复受理结果尚未确认')
+    expect(wrapper.get('.pending-card h3').text()).toBe('下一次工作流等待')
+    expect(wrapper.get('.pending-card textarea').element).toHaveProperty('value', '')
+
+    let finish!: (value: typeof nextHistory) => void
+    mocks.history.mockImplementationOnce(() => new Promise((resolve) => (finish = resolve)))
+    mocks.submit.mockResolvedValueOnce({ status: 'accepted', session_id: 'A' })
+    await click('重试原回复')
+    expect(mocks.submit.mock.calls[1]![0]).toEqual(original)
+    expect(sessionStorage.getItem('skillforge.chat-input:1:member-1')).toBeNull()
+    expect(wrapper.text()).not.toContain('本次回复受理结果尚未确认')
+    expect(wrapper.get('.pending-card h3').text()).toBe('下一次工作流等待')
+    expect(wrapper.get('.pending-card textarea').element).toHaveProperty('value', '')
+    expect(input.props('modelValue')).toBe('未发送草稿')
+    finish(nextHistory)
+    await flushPromises()
+    expect(wrapper.get('.pending-card h3').text()).toBe('下一次工作流等待')
   })
 })
 
