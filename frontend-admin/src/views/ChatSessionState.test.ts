@@ -22,6 +22,7 @@ vi.mock('../stores/auth', () => ({
 }))
 import ToolInputForm from '../components/ToolInputForm.vue'
 import { HttpClientError } from '@skillforge/shared/utils/http'
+import { confirmPageLeave } from '@skillforge/shared/admin/leave'
 const mocks = vi.hoisted(() => ({
   detail: vi.fn(),
   close: vi.fn(),
@@ -823,6 +824,145 @@ describe('聊天会话原子切换', () => {
     expect(wrapper.text()).toContain('B消息')
     expect(wrapper.text()).not.toContain('A消息')
     expect(mocks.observe).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('取消等待任务后的回复草稿隔离', () => {
+  const waiting = (id: string, generation = '1'): RuntimePendingInteraction => ({
+    execution_id: id,
+    interaction_type: 'user_input',
+    run_revision: '5',
+    tool_wait: { action_id: `${id}-ask`, generation },
+    question: id === 'ask-A' ? '请输入箱数' : '请输入交付时间'
+  })
+  const snapshot = (items: RuntimePendingInteraction[]) => ({
+    ...history('A'),
+    pending_interactions: items
+  })
+  async function select(id: string) {
+    wrapper
+      .findAllComponents(ElSelect)
+      .find((field) => field.props('placeholder') === '选择需要回复的任务')!
+      .vm.$emit('update:modelValue', id)
+    await flushPromises()
+  }
+  async function stopWaiting() {
+    await wrapper
+      .get('.pending-card')
+      .findAll('button')
+      .find((button) => button.text() === '停止此等待任务')!
+      .trigger('click')
+    await flushPromises()
+  }
+  const unloadBlocked = () => {
+    const event = new Event('beforeunload', { cancelable: true })
+    window.dispatchEvent(event)
+    return event.defaultPrevented
+  }
+  async function observe(items: RuntimePendingInteraction[]) {
+    mocks.observe.mock.calls[0]![1].onHistory('A', snapshot(items))
+    await flushPromises()
+  }
+
+  it('取消A后保留B与普通草稿，B完成且普通草稿清空后离页不再误报未保存', async () => {
+    mocks.history.mockResolvedValueOnce(snapshot([waiting('ask-A'), waiting('ask-B')]))
+    const { input } = await setup()
+    await wrapper.get('.pending-card textarea').setValue('12箱')
+    await select('ask-B')
+    await wrapper.get('.pending-card textarea').setValue('周五下午')
+    await select('ask-A')
+    expect(wrapper.get('.pending-card textarea').element).toHaveProperty('value', '12箱')
+    mocks.cancelRun.mockResolvedValueOnce({ status: 'cancelled' })
+    mocks.history.mockResolvedValueOnce(snapshot([waiting('ask-B')]))
+    await stopWaiting()
+    expect(mocks.cancelRun).toHaveBeenCalledWith('A', 'ask-A')
+    expect(wrapper.get('.pending-card textarea').element).toHaveProperty('value', '周五下午')
+    expect(input.props('modelValue')).toBe('未发送草稿')
+    expect(unloadBlocked()).toBe(true)
+
+    mocks.submit.mockResolvedValueOnce({ status: 'accepted', session_id: 'A' })
+    mocks.history.mockResolvedValueOnce(snapshot([]))
+    await wrapper.get('.pending-card form').trigger('submit')
+    await flushPromises()
+    expect(mocks.submit.mock.calls[0]![0].hitl_response).toEqual({
+      execution_id: 'ask-B',
+      run_revision: '5',
+      human_input: { wait: { action_id: 'ask-B-ask', generation: '1' }, text: '周五下午' }
+    })
+    expect(wrapper.find('.pending-card').exists()).toBe(false)
+    expect(input.props('modelValue')).toBe('未发送草稿')
+    input.vm.$emit('update:modelValue', '')
+    await flushPromises()
+    expect(unloadBlocked()).toBe(false)
+    mocks.confirm.mockClear()
+    expect(await confirmPageLeave()).toBe(true)
+    expect(mocks.confirm).not.toHaveBeenCalled()
+  })
+
+  it.each(['generation', 'action', 'checkpoint'])(
+    '准确待办刷新保留草稿，%s身份更换不继承且不残留隐藏草稿',
+    async (changed) => {
+      const original: RuntimePendingInteraction =
+        changed === 'checkpoint'
+          ? {
+              execution_id: 'checkpoint-run',
+              run_revision: '5',
+              pending_ref: 'checkpoint-pending',
+              checkpoint_revision: '3',
+              question: '补充当前检查点的说明'
+            }
+          : waiting('ask-A')
+      mocks.history.mockResolvedValueOnce(snapshot([original]))
+      const { input } = await setup()
+      input.vm.$emit('update:modelValue', '')
+      await wrapper.get('.pending-card textarea').setValue('12箱')
+      await observe([{ ...original }])
+      expect(wrapper.get('.pending-card textarea').element).toHaveProperty('value', '12箱')
+      const next: RuntimePendingInteraction =
+        changed === 'checkpoint'
+          ? { ...original, checkpoint_revision: '4' }
+          : {
+              ...original,
+              tool_wait: {
+                action_id: changed === 'action' ? 'ask-A-next' : 'ask-A-ask',
+                generation: changed === 'generation' ? '2' : '1'
+              }
+            }
+      await observe([next])
+      expect(wrapper.get('.pending-card textarea').element).toHaveProperty('value', '')
+      expect(unloadBlocked()).toBe(false)
+      await observe([])
+      expect(wrapper.find('.pending-card').exists()).toBe(false)
+      mocks.confirm.mockClear()
+      expect(await confirmPageLeave()).toBe(true)
+      expect(mocks.confirm).not.toHaveBeenCalled()
+    }
+  )
+
+  it('取消失败及取消后历史读取失败均保留仍有效的待办草稿', async () => {
+    mocks.history.mockResolvedValueOnce(snapshot([waiting('ask-A'), waiting('ask-B')]))
+    const { input } = await setup()
+    await wrapper.get('.pending-card textarea').setValue('12箱')
+    await select('ask-B')
+    await wrapper.get('.pending-card textarea').setValue('周五下午')
+    await select('ask-A')
+    mocks.cancelRun.mockRejectedValueOnce(new Error('取消未完成'))
+    await stopWaiting()
+    expect(mocks.history).toHaveBeenCalledTimes(1)
+    expect(wrapper.get('.pending-card textarea').element).toHaveProperty('value', '12箱')
+
+    mocks.cancelRun.mockResolvedValueOnce({ status: 'cancelled' })
+    mocks.history.mockRejectedValueOnce(new Error('历史读取失败'))
+    await stopWaiting()
+    expect(mocks.history).toHaveBeenCalledTimes(2)
+    expect(wrapper.get('.pending-card textarea').element).toHaveProperty('value', '12箱')
+    await select('ask-B')
+    expect(wrapper.get('.pending-card textarea').element).toHaveProperty('value', '周五下午')
+    expect(input.props('modelValue')).toBe('未发送草稿')
+    input.vm.$emit('update:modelValue', '')
+    await flushPromises()
+    expect(unloadBlocked()).toBe(true)
+    expect(mocks.submit).not.toHaveBeenCalled()
   })
 })
 

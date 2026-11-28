@@ -1329,11 +1329,14 @@ const pending = computed(
     pendingItems.value.find((item) => item.execution_id === pendingSelection.value) ??
     pendingItems.value[0]
 )
-const pendingKey = computed(() =>
-  pending.value
-    ? `${pending.value.execution_id}:${'tool_wait' in pending.value ? pending.value.tool_wait?.generation : pending.value.checkpoint_revision}`
-    : ''
-)
+function pendingDraftKey(item: ChatHistoryResponse['pending_interactions'][number]) {
+  return JSON.stringify([
+    item.execution_id,
+    'tool_wait' in item ? item.tool_wait?.action_id : undefined,
+    'tool_wait' in item ? item.tool_wait?.generation : item.checkpoint_revision
+  ])
+}
+const pendingKey = computed(() => (pending.value ? pendingDraftKey(pending.value) : ''))
 const pendingText = computed({
   get: () => pendingDrafts.value[pendingKey.value] ?? '',
   set: (value: string) => {
@@ -1530,6 +1533,10 @@ function applyHistory(value: ChatHistoryResponse) {
       : {})
   }
   pendingItems.value = value.pending_interactions
+  const activeDraftKeys = new Set(pendingItems.value.map(pendingDraftKey))
+  for (const key of Object.keys(pendingDrafts.value)) {
+    if (!activeDraftKeys.has(key)) delete pendingDrafts.value[key]
+  }
   if (!pendingItems.value.some((item) => item.execution_id === pendingSelection.value))
     pendingSelection.value = pendingItems.value[0]?.execution_id ?? ''
   processes.value = value.processes ?? []
