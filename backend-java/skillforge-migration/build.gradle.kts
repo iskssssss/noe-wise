@@ -8,6 +8,7 @@ dependencies {
 
     testImplementation(libs.testcontainers.junit)
     testImplementation(libs.testcontainers.postgresql)
+    testImplementation(project(":skillforge-prompts"))
     testRuntimeOnly("org.postgresql:postgresql:${libs.versions.runtimePostgresql.get()}")
     testRuntimeOnly("org.flywaydb:flyway-database-postgresql:${libs.versions.runtimeFlyway.get()}")
     // 完整迁移链使用 JUnit Platform，显式提供启动器避免 Gradle worker 缺类。

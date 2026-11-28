@@ -1,10 +1,14 @@
 package com.skillforge.migration;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.skillforge.prompts.PromptDefaults;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -32,7 +36,7 @@ class CompleteFlywayMigrationChainTest {
             .withPassword("skillforge_dev");
 
     @Test
-    void migratesFreshDatabaseThroughLatestResolvedVersion() throws SQLException {
+    void migratesFreshDatabaseThroughLatestResolvedVersion() throws SQLException, IOException {
         Flyway flyway = Flyway.configure()
                 .dataSource(POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword())
                 .locations("classpath:db/migration")
@@ -71,6 +75,7 @@ class CompleteFlywayMigrationChainTest {
                     WHERE version IN ('12', '47', '85')
                     """));
             verifyMemoryFactOwnership(statement);
+            verifyMemoryExtractionPromptDefault(connection);
             verifyPlatformIntegrationBaseline(statement);
             verifyDatabaseNamespaces(connection, statement);
             assertEquals(1, scalar(statement, """
@@ -85,6 +90,75 @@ class CompleteFlywayMigrationChainTest {
             verifyConnectorDeploymentReferences(connection);
             verifyWorkflowCreateReceiptIsolation(connection);
             verifyConnectorDeleteReceiptIsolation(connection);
+        }
+    }
+
+    /** 新库默认正文必须匹配当前输入协议；显式维护的草稿和发布历史保留原值。 */
+    private static void verifyMemoryExtractionPromptDefault(Connection connection) throws SQLException, IOException {
+        String migration;
+        try (var resource = CompleteFlywayMigrationChainTest.class.getResourceAsStream(
+                "/db/migration/V386__memory_extraction_prompt_default.sql")) {
+            assertNotNull(resource);
+            migration = new String(resource.readAllBytes(), StandardCharsets.UTF_8);
+        }
+        connection.setAutoCommit(false);
+        try (Statement statement = connection.createStatement()) {
+            try (ResultSet seed = statement.executeQuery("""
+                    SELECT draft->>'system_prompt', revision, status, published_version
+                    FROM nw_platform_system_agents
+                    WHERE agent_key='memory-extraction' AND purpose='memory-extraction'
+                    """)) {
+                assertTrue(seed.next());
+                assertEquals(PromptDefaults.systemPurpose("memory-extraction"), seed.getString(1));
+                assertEquals(1, seed.getLong(2));
+                assertEquals("draft", seed.getString(3));
+                assertEquals(null, seed.getObject(4));
+                assertFalse(seed.next());
+            }
+            assertEquals(1, statement.executeUpdate("""
+                    UPDATE nw_platform_system_agents
+                    SET revision=2, draft=jsonb_set(draft,'{system_prompt}',to_jsonb('平台维护的记忆提取草稿'::text)),
+                        updated_at='2026-01-02T00:00:00Z'
+                    WHERE agent_key='memory-extraction' AND purpose='memory-extraction'
+                    """));
+            for (boolean published : List.of(false, true)) {
+                if (published) {
+                    assertEquals(2, statement.executeUpdate("""
+                            INSERT INTO nw_platform_system_agent_versions(agent_id,version,config,actor_id,created_at)
+                            SELECT id, 1, jsonb_set(draft,'{system_prompt}',to_jsonb('历史发布正文'::text)),
+                                'migration-test-admin',TIMESTAMPTZ '2026-01-03T00:00:00Z'
+                            FROM nw_platform_system_agents WHERE agent_key='memory-extraction'
+                            UNION ALL
+                            SELECT id, 2, draft, 'migration-test-admin',TIMESTAMPTZ '2026-01-04T00:00:00Z'
+                            FROM nw_platform_system_agents WHERE agent_key='memory-extraction'
+                            """));
+                    assertEquals(1, statement.executeUpdate("""
+                            UPDATE nw_platform_system_agents SET status='published',revision=3,published_version=2,
+                                updated_at='2026-01-04T00:00:00Z'
+                            WHERE agent_key='memory-extraction'
+                            """));
+                }
+                String snapshotSql = """
+                        SELECT jsonb_build_object('agent',to_jsonb(a),'versions',
+                            (SELECT jsonb_agg(to_jsonb(v) ORDER BY version)
+                             FROM nw_platform_system_agent_versions v WHERE v.agent_id=a.id))::text
+                        FROM nw_platform_system_agents a WHERE agent_key='memory-extraction'
+                        """;
+                String before;
+                try (ResultSet snapshot = statement.executeQuery(snapshotSql)) {
+                    assertTrue(snapshot.next());
+                    before = snapshot.getString(1);
+                }
+                assertEquals(0, statement.executeUpdate(migration),
+                        published ? "已发布配置不能被默认正文迁移覆盖" : "已修改草稿不能被默认正文迁移覆盖");
+                try (ResultSet snapshot = statement.executeQuery(snapshotSql)) {
+                    assertTrue(snapshot.next());
+                    assertEquals(before, snapshot.getString(1), "迁移必须保留配置、修订号、时间戳和发布历史");
+                }
+            }
+        } finally {
+            connection.rollback();
+            connection.setAutoCommit(true);
         }
     }
 

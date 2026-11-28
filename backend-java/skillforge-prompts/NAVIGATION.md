@@ -28,6 +28,7 @@
 ## 所有权与编辑方式
 
 - 数据库业务角色、模板和系统用途配置绑定其真实发布版本；源码默认正文不覆盖运营维护内容。来源与优先级以 Harness 契约为准。
+- 记忆提取的未编辑、未发布种子草稿由 [V386](../skillforge-migration/src/main/resources/db/migration/V386__memory_extraction_prompt_default.sql) 对齐当前默认正文；[完整迁移链测试](../skillforge-migration/src/test/java/com/skillforge/migration/CompleteFlywayMigrationChainTest.java) 校验二者一致。已编辑草稿或已发布用途须在平台管理入口显式更新并发布；迁移不替换其内容，也不改变历史版本与冻结运行。
 - 成果执行规则由 `OutputPrompts.preparationHint()` 经宿主 `SessionOutputContract` 注入；最终阶段改用 `finalAnswerHint()`，两者复用唯一成果呈现正文。聊天能力模块不再复制。代码模块负责业务观察回传，Goal 续轮只携带目标推进要求，冻结回执引导最终业务正文。本轮计划状态由 `DeliverableService.currentOutputPlanState` 读取，再经 `OutputPrompts.runContext` 与历史正式成果分开投影；不从上一轮计划或发布版本推断。
 - 工具参数、版本修订、等待及完成字段只由当前原生工具定义说明；计划、委派与 Goal 正文保留任务选择、授权和真实终态约束。成果准备只说明正式交付、版本身份、冻结和发布职责，不复制文件字段教程。独立系统用途链保留自身必要通用边界，不为文本去重引入聊天专项能力。
 - [PlatformToolCatalog](../skillforge-core-capability/src/main/java/com/skillforge/core/capability/connector/PlatformToolCatalog.java) 及其分类定义维护工具说明、字段说明及 Schema；短描述不再转换为提示词资源 key。
