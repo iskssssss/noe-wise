@@ -3,10 +3,15 @@ package com.skillforge.core.workflow.execution;
 import static org.junit.jupiter.api.Assertions.*;
 import com.skillforge.core.workflow.execution.WorkflowModels.*;
 import com.skillforge.core.workflow.execution.ControlledWorkflowExecution.*;
+import java.math.BigDecimal;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class StateMachineEngineControlledTest {
     private final StateMachineEngine engine = new StateMachineEngine();
@@ -108,6 +113,58 @@ class StateMachineEngineControlledTest {
             assertEquals("completed", engine.runControlled(request, hooks(checkpoints)).get("status"));
             assertEquals(test.matches() ? "matched" : "fallback", checkpoints.getFirst().nextNodeId(), test.condition());
         }
+    }
+
+    @ParameterizedTest(name = "incomparable values {0} never select the conditional edge")
+    @ValueSource(strings = {">", ">=", "<", "<="})
+    void orderedConditionsRejectMissingNullAndIncomparableValues(String operator) {
+        record Case(String description, Map<String, Object> state, String literal) {}
+        for (var test : List.of(
+                new Case("missing value", Map.of(), "0"),
+                new Case("explicit null", Collections.singletonMap("value", null), "0"),
+                new Case("null threshold", Map.of("value", 1), "null"),
+                new Case("numeric string against number", Map.of("value", "10"), "10"),
+                new Case("number against numeric string", Map.of("value", 10), "'10'"),
+                new Case("boolean pair", Map.of("value", true), "true"),
+                new Case("list against number", Map.of("value", List.of(1, 2)), "1"),
+                new Case("object against number", Map.of("value", Map.of("amount", 1)), "1"))) {
+            assertOrderedRoute(test.state(), "${state.value} " + operator + " " + test.literal(),
+                    false, test.description());
+        }
+    }
+
+    @ParameterizedTest(name = "comparable numbers and strings keep {0} routing")
+    @ValueSource(strings = {">", ">=", "<", "<="})
+    void orderedConditionsPreserveNumericAndLexicographicOrdering(String operator) {
+        record Case(Object value, String literal, Set<String> matchingOperators) {}
+        for (var test : List.of(
+                new Case(9007199254740993L, "9007199254740992", Set.of(">", ">=")),
+                new Case(new BigDecimal("1.25"), "1.3", Set.of("<", "<=")),
+                new Case(new BigDecimal("1.00"), "1", Set.of(">=", "<=")),
+                new Case(new BigDecimal("1.0000000000000000001"), "1", Set.of(">", ">=")),
+                new Case("10", "'2'", Set.of("<", "<=")),
+                new Case("2", "'10'", Set.of(">", ">=")),
+                new Case("2", "'2'", Set.of(">=", "<=")))) {
+            assertOrderedRoute(Map.of("value", test.value()),
+                    "${state.value} " + operator + " " + test.literal(),
+                    test.matchingOperators().contains(operator), String.valueOf(test.value()));
+        }
+    }
+
+    private void assertOrderedRoute(Map<String, Object> state, String condition, boolean matches, String description) {
+        var selected = new WorkflowEdge("branch", "matched", condition, 1, null);
+        var fallback = new WorkflowEdge("branch", "fallback", null, 0, null);
+        var workflow = new Workflow("optional-value-routing", "branch",
+                List.of(node("branch", "condition"), node("matched", "end"), node("fallback", "end")),
+                List.of(selected, fallback));
+        var request = new Request(workflow, Map.of(), "", "session", null, null,
+                "instance", "7", List.of(), "execution", Map.of("end_user_id", 100L),
+                new StateMachineEngine.InitialState(state, Map.of()));
+        List<Checkpoint> checkpoints = new ArrayList<>();
+        String scenario = description + ": " + condition;
+        assertEquals("completed", engine.runControlled(request, hooks(checkpoints)).get("status"), scenario);
+        assertEquals(matches ? "matched" : "fallback", checkpoints.getFirst().nextNodeId(), scenario);
+        assertSame(matches ? selected : fallback, checkpoints.getFirst().cursor().incomingEdge(), scenario);
     }
 
     @Test

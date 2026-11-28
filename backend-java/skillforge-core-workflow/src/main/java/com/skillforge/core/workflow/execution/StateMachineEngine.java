@@ -363,10 +363,22 @@ public class StateMachineEngine {
         return switch (operator) {
             case "==" -> equalValues(left, right);
             case "!=" -> !equalValues(left, right);
-            case ">" -> compareValues(left, right) > 0;
-            case ">=" -> compareValues(left, right) >= 0;
-            case "<" -> compareValues(left, right) < 0;
-            case "<=" -> compareValues(left, right) <= 0;
+            case ">", ">=", "<", "<=" -> {
+                int comparison;
+                if (left instanceof Number l && right instanceof Number r) {
+                    comparison = new BigDecimal(l.toString()).compareTo(new BigDecimal(r.toString()));
+                } else if (left instanceof String l && right instanceof String r) {
+                    comparison = l.compareTo(r);
+                } else {
+                    yield false;
+                }
+                yield switch (operator) {
+                    case ">" -> comparison > 0;
+                    case ">=" -> comparison >= 0;
+                    case "<" -> comparison < 0;
+                    default -> comparison <= 0;
+                };
+            }
             case "contains" -> left instanceof List<?> list
                     ? right != null && list.stream().anyMatch(item -> equalValues(item, right))
                     : left != null && right != null && String.valueOf(left).contains(String.valueOf(right));
@@ -382,12 +394,6 @@ public class StateMachineEngine {
             return new BigDecimal(l.toString()).compareTo(new BigDecimal(r.toString())) == 0;
         }
         return Objects.equals(left, right);
-    }
-
-    private int compareValues(Object left, Object right) {
-        if (left instanceof Number l && right instanceof Number r) return new BigDecimal(l.toString()).compareTo(new BigDecimal(r.toString()));
-        if (left instanceof String l && right instanceof String r) return l.compareTo(r);
-        return 0;
     }
 
     public static Map<String, Object> buildExtraVars(Map<String, Object> userProfile, String sessionId,
