@@ -111,6 +111,55 @@ class WorkflowNodeRequestsTest {
         }
     }
 
+    @Test
+    void workflowToolSchemaNarrowsInterpolatedArgumentsAndSurvivesRequestRebuild() throws Exception {
+        var constraint = Map.of("type", "object", "properties", Map.of("value", Map.of("type", "object",
+                "properties", Map.of("quantity", Map.of("type", "integer", "enum", List.of(1))))));
+        var fixture = new Fixture(List.of(Map.of("name", "validate", "requirement", "validator", "input_schema", constraint)),
+                "validate", Map.of("value", "${state.query}"));
+        var frozen = fixture.requests.freeze(fixture.source(1.0d), fixture.profile, Optional.empty());
+        var admission = fixture.admission(frozen);
+        var stored = fixture.requests.read(admission.configurationMaterials().getFirst());
+        assertEquals(frozen, fixture.requests.rebuildBorrowed(fixture.sql, fixture.source(BigInteger.ONE), stored));
+        assertDoesNotThrow(() -> fixture.requests.verifyBorrowed(fixture.sql, fixture.parent,
+                fixture.source(BigInteger.ONE), admission));
+        assertEquals(fixture.tool, fixture.codec.decodeTool(frozen.request().content()).target(),
+                "Workflow 局部约束不能改写冻结 ToolVersion 的目标契约");
+        for (Object rejected : List.of(2, "1")) {
+            assertEquals("workflow_tool_arguments_rejected", assertThrows(WorkflowNodeRequests.ToolInputRejected.class,
+                    () -> fixture.requests.freeze(fixture.source(rejected), fixture.profile, Optional.empty())).getMessage());
+            assertEquals("workflow_tool_arguments_rejected", assertThrows(WorkflowNodeRequests.ToolInputRejected.class,
+                    () -> fixture.requests.rebuildBorrowed(fixture.sql, fixture.source(rejected), stored)).getMessage());
+        }
+    }
+
+    @Test
+    void emptyWorkflowToolSchemaCannotRelaxTheOriginalToolRequiredFields() throws Exception {
+        var declaration = List.<Map<String, Object>>of(Map.of("name", "validate", "requirement", "validator", "input_schema", Map.of()));
+        var valid = new Fixture(declaration, "validate", Map.of("value", "${state.query}"));
+        assertEquals(valid.tool, valid.codec.decodeTool(valid.requests.freeze(valid.source(2), valid.profile,
+                Optional.empty()).request().content()).target());
+        var missingRequired = new Fixture(declaration, "validate", Map.of());
+        assertEquals("workflow_tool_arguments_rejected", assertThrows(WorkflowNodeRequests.ToolInputRejected.class,
+                () -> missingRequired.requests.freeze(missingRequired.source(2), missingRequired.profile, Optional.empty())).getMessage());
+    }
+
+    @Test
+    void toolAliasesSharingOneSlotKeepTheirOwnInputConstraints() throws Exception {
+        var declarations = List.<Map<String, Object>>of(
+                Map.of("name", "one", "requirement", "validator", "input_schema", Map.of("properties",
+                        Map.of("value", Map.of("properties", Map.of("quantity", Map.of("enum", List.of(1))))))),
+                Map.of("name", "two", "requirement", "validator", "input_schema", Map.of("properties",
+                        Map.of("value", Map.of("properties", Map.of("quantity", Map.of("enum", List.of(2))))))));
+        for (int quantity : List.of(1, 2)) {
+            var fixture = new Fixture(declarations, quantity == 1 ? "one" : "two", Map.of("value", "${state.query}"));
+            var frozen = fixture.requests.freeze(fixture.source(quantity), fixture.profile, Optional.empty());
+            assertEquals(quantity, fixture.json.readTree(fixture.arguments(frozen).canonicalJson()).path("value").path("quantity").intValue());
+            assertEquals("workflow_tool_arguments_rejected", assertThrows(WorkflowNodeRequests.ToolInputRejected.class,
+                    () -> fixture.requests.freeze(fixture.source(3 - quantity), fixture.profile, Optional.empty())).getMessage());
+        }
+    }
+
     private static final class Fixture {
         final ObjectMapper json = new ObjectMapper().findAndRegisterModules();
         final CodecLimits limits = new CodecLimits(100_000, 10_000, 100);
@@ -126,30 +175,36 @@ class WorkflowNodeRequestsTest {
                 new TraceEnvelope("trace", "span", input, Optional.empty()), new ResultRef("verification"),
                 new RunRequester.EndUser(owner.requireUser()), Optional.empty(), new RunOriginRef(tenant, "input:input"));
         final WorkflowNodeCallIdentity node = new WorkflowNodeCallIdentity(identity, new ExecutionRef(tenant, "execution"), "validate", 1, 1);
-        final Map<String, Object> definition = Map.of("entry", "validate", "meta", Map.of(
-                "tools", List.of(Map.of("name", "validate", "requirement", "validator")),
-                "capability_requirements", List.of(Map.of("slot", "validator", "type", "tool", "required", true,
-                        "capability_id", "tool:json_schema_validate", "version_constraint", "*"))),
-                "nodes", List.of(Map.of("id", "validate", "type", "tool", "tool", "validate",
-                        "args", Map.of("value", "${state.query}"))), "edges", List.of());
+        final Map<String, Object> definition;
         final WorkflowNodeRequests requests;
         final SdkWorkflowPortal.NodeInputs inputs;
+        final FrozenToolTarget tool;
 
         Fixture() throws Exception {
+            this(List.of(Map.of("name", "validate", "requirement", "validator")), "validate", Map.of("value", "${state.query}"));
+        }
+
+        Fixture(List<Map<String, Object>> declarations, String selectedTool, Map<String, Object> arguments) throws Exception {
+            definition = Map.of("entry", "validate", "meta", Map.of("tools", declarations,
+                    "capability_requirements", List.of(Map.of("slot", "validator", "type", "tool", "required", true,
+                            "capability_id", "tool:json_schema_validate", "version_constraint", "*"))),
+                    "nodes", List.of(Map.of("id", "validate", "type", "tool", "tool", selectedTool, "args", arguments)), "edges", List.of());
             var payloads = new AgentRuntimePayloadValidation() {
                 @Override public boolean accepts(TypedPayload payload) {
                     new SessionRuntimePayloads().validate(payload, limits);
                     return true;
                 }
                 @Override public boolean accepts(TypedPayload schema, TypedPayload payload) {
-                    SessionRuntimePayloads.validateAgainstSchema(schema, payload, limits);
-                    return true;
+                    try {
+                        SessionRuntimePayloads.validateAgainstSchema(schema, payload, limits);
+                        return true;
+                    } catch (IllegalArgumentException rejected) { return false; }
                 }
             };
             requests = new WorkflowNodeRequests(json, payloads, mock(AgentRuntimeModelConfiguration.class),
                     mock(JdbcModelBindings.class), limits, mock(AgentRuntimeWorkflowScripts.class),
                     new WorkflowScriptNodeCodec(json, payloads), Clock.systemUTC(), mock(SessionTokenCounter.class));
-            var tool = new FrozenToolTarget(new ToolHandle("tool:validator"), new CapabilityRef(CapabilityType.TOOL, "validator", "v1"),
+            tool = new FrozenToolTarget(new ToolHandle("tool:validator"), new CapabilityRef(CapabilityType.TOOL, "validator", "v1"),
                     "deployment", 1, new TypedPayload("json-schema", "{\"type\":\"object\",\"required\":[\"value\"],\"properties\":{\"value\":{}},\"additionalProperties\":false}"),
                     new TypedPayload("json-schema", "{}"), ToolEffect.READ_ONLY, true, Duration.ofSeconds(5), true,
                     ToolConfirmationPolicy.NEVER, Set.of(), Set.of("platform_handler:json_schema_validate"), true);

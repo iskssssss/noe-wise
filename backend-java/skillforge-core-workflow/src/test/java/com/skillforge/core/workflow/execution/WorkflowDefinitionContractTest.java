@@ -7,12 +7,45 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.Base64;
 import java.util.HexFormat;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import org.junit.jupiter.api.Test;
 
 /** Workflow 脚本只能引用 DefinitionVersion 内经过摘要核验的静态资源。 */
 class WorkflowDefinitionContractTest {
+
+    @Test
+    void retainsOptionalInputSchemaForEachToolAlias() {
+        var schema = Map.<String, Object>of("properties", Map.of("expression", Map.of("enum", List.of("1+2"))));
+        var definition = Map.<String, Object>of("meta", Map.of("tools", List.of(
+                Map.of("name", "default", "requirement", "calculator"),
+                Map.of("name", "empty", "requirement", "calculator", "input_schema", Map.of()),
+                Map.of("name", "restricted", "requirement", "calculator", "input_schema", schema)),
+                "capability_requirements", List.of(Map.of("slot", "calculator", "type", "tool",
+                        "capability_id", "calculate_expression", "version_constraint", "*"))), "nodes", List.of());
+        WorkflowDefinitionContract.validate(definition);
+        assertEquals(Map.of(
+                "default", new WorkflowDefinitionContract.ToolDeclaration("calculator", Optional.empty()),
+                "empty", new WorkflowDefinitionContract.ToolDeclaration("calculator", Optional.of(Map.of())),
+                "restricted", new WorkflowDefinitionContract.ToolDeclaration("calculator", Optional.of(schema))),
+                WorkflowDefinitionContract.tools(definition));
+    }
+
+    @Test
+    void rejectsNonObjectToolInputSchemasBeforePublication() {
+        var tool = new LinkedHashMap<String, Object>(Map.of("name", "calculate", "requirement", "calculator"));
+        var definition = Map.<String, Object>of("meta", Map.of("tools", List.of(tool),
+                "capability_requirements", List.of(Map.of("slot", "calculator", "type", "tool",
+                        "capability_id", "calculate_expression", "version_constraint", "*"))), "nodes", List.of());
+        for (Object schema : List.of("{}", List.of(), false, 42)) {
+            tool.put("input_schema", schema);
+            assertThrows(IllegalArgumentException.class, () -> WorkflowDefinitionContract.validate(definition));
+        }
+        tool.put("input_schema", null);
+        assertThrows(IllegalArgumentException.class, () -> WorkflowDefinitionContract.validate(definition));
+    }
 
     @Test
     void validatesHumanResponseDestinationBeforePublication() {

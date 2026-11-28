@@ -7,6 +7,7 @@ import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 
 /** 发布、安装与执行共享的能力槽契约；不解析租户资源或凭据。 */
@@ -32,6 +33,8 @@ public final class WorkflowDefinitionContract {
     public record Requirement(String slot, String type, String capabilityId,
             String versionConstraint, boolean required) {}
 
+    public record ToolDeclaration(String requirement, Optional<Map<String, Object>> inputSchema) {}
+
     /** DefinitionVersion 内冻结的脚本资源；正文为原始字节的规范 Base64。 */
     public record Resource(String path, String contentBase64, String sha256) {}
 
@@ -56,17 +59,20 @@ public final class WorkflowDefinitionContract {
         return Map.copyOf(result);
     }
 
-    public static Map<String, String> tools(Map<String, Object> definition) {
+    public static Map<String, ToolDeclaration> tools(Map<String, Object> definition) {
         var requirements = requirements(definition);
         var meta = object(definition.getOrDefault("meta", Map.of()), "meta");
-        var result = new LinkedHashMap<String, String>();
+        var result = new LinkedHashMap<String, ToolDeclaration>();
         for (Object item : list(meta.getOrDefault("tools", List.of()), "tools")) {
             var tool = object(item, "tool");
             if (tool.containsKey("requires")) throw invalid("tools[].requires 已移除");
             String name = text(tool, "name"), slot = text(tool, "requirement");
             var requirement = requirements.get(slot);
             if (requirement == null || !requirement.type().equals("tool")) throw invalid("工具必须引用 tool 能力槽: " + name);
-            if (result.putIfAbsent(name, slot) != null) throw invalid("工具声明重复: " + name);
+            var schema = tool.containsKey("input_schema")
+                    ? Optional.of(object(tool.get("input_schema"), "tools[].input_schema"))
+                    : Optional.<Map<String, Object>>empty();
+            if (result.putIfAbsent(name, new ToolDeclaration(slot, schema)) != null) throw invalid("工具声明重复: " + name);
         }
         return Map.copyOf(result);
     }

@@ -31,6 +31,11 @@ import org.apache.ibatis.session.SqlSession;
 /** 节点请求由真实Engine状态和已安装槽生成；同事务guard重建同一请求，不接受DTO自证。 */
 public final class WorkflowNodeRequests {
     public static final String SCHEMA = "skillforge.runtime.execution.workflow-node.v1";
+
+    /** 参数在节点受理前确定不符合冻结契约，由 Workflow 自身的 on_error 处理。 */
+    public static final class ToolInputRejected extends IllegalArgumentException {
+        public ToolInputRejected() { super("workflow_tool_arguments_rejected"); }
+    }
     private final ObjectMapper json;
     private final CodecLimits limits;
     private final AgentRuntimePayloadValidation payloads;
@@ -106,10 +111,14 @@ public final class WorkflowNodeRequests {
             }
             case "tool" -> {
                 var definition = object(source.inputs().binding().definitionJson());
-                String slot = WorkflowDefinitionContract.tools(definition).get(node.node().tool());
-                var selected = bindings.tools().stream().filter(value -> value.slot().equals(slot)).findFirst().orElseThrow(WorkflowNodeRequests::rejected);
+                var declaration = WorkflowDefinitionContract.tools(definition).get(node.node().tool());
+                var selected = bindings.tools().stream().filter(value -> value.slot().equals(declaration.requirement())).findFirst().orElseThrow(WorkflowNodeRequests::rejected);
                 var arguments = payload(WorkflowExpressions.interpolateValue(node.node().args() == null ? Map.of() : node.node().args(), node));
-                if (!payloads.accepts(selected.target().inputSchema(), arguments)) throw rejected();
+                if (!payloads.accepts(selected.target().inputSchema(), arguments)) throw new ToolInputRejected();
+                // 局部声明与原工具契约取交集，不改写 Provider 授权所绑定的 ToolVersion。
+                if (declaration.inputSchema().isPresent()
+                        && !payloads.accepts(new TypedPayload("json-schema", payload(declaration.inputSchema().orElseThrow()).canonicalJson()), arguments))
+                    throw new ToolInputRejected();
                 kind = ExecutionStore.Kind.TOOL; target = selected.target().handle().value();
                 capability = new ResultRef("workflow-node-capability:" + WorkflowNodeSource.identityDigest(source.identity()));
                 request = codec.encodeTool(new AgentExecutionCodec.ToolRequest(selected.target(), selected.binding(), arguments,

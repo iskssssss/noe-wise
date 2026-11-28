@@ -94,6 +94,66 @@ class AgentRuntimeWorkflowNodesTest {
         }
     }
 
+    @ParameterizedTest
+    @NullSource
+    @ValueSource(strings = {"fail", "message", "goto:recover"})
+    void toolInputRejectionHonorsConfiguredPolicyBeforeNodeExecution(String policy) {
+        var fixture = new RejectedAdmissionFixture(new WorkflowNodeRequests.ToolInputRejected());
+        var visited = new ArrayList<String>();
+        var checkpoints = new ArrayList<ControlledWorkflowExecution.Checkpoint>();
+        var request = new ControlledWorkflowExecution.Request(toolGraph(policy), Map.of(), "", "session",
+                null, null, "instance", "1", List.of(), "execution", Map.of("end_user_id", 1L), null);
+        var hooks = new ControlledWorkflowExecution.Hooks() {
+            public void beforeNode(String id) { visited.add(id); }
+            public void checkpoint(ControlledWorkflowExecution.Checkpoint value) { checkpoints.add(value); }
+            public com.skillforge.core.workflow.execution.node.NodeOutcome executeExternalNode(NodeExecutionContext node) {
+                return fixture.subject.execute(fixture.actor, null, fixture.execution, null, fixture.inputs, node);
+            }
+        };
+        if (policy == null || policy.equals("fail")) {
+            var failure = assertThrows(WorkflowNodeFailure.class, () -> new StateMachineEngine().runControlled(request, hooks));
+            assertEquals("workflow_tool_arguments_rejected", failure.reason());
+            assertEquals(List.of("calculate"), visited);
+            assertTrue(checkpoints.stream().noneMatch(value -> value.boundary() == ControlledWorkflowExecution.Boundary.COMPLETED));
+        } else {
+            var result = new StateMachineEngine().runControlled(request, hooks);
+            assertEquals("completed", result.get("status"));
+            assertEquals(policy.equals("message") ? List.of("calculate") : List.of("calculate", "recover", "end"), visited);
+            var state = (Map<?, ?>) result.get("state");
+            assertFalse(state.containsKey("tool_result"));
+            assertEquals(Map.of("node_id", "calculate", "reason", "workflow_tool_arguments_rejected"), state.get("last_error"));
+            var messages = (List<?>) result.get("messages");
+            assertEquals(1, messages.size());
+            assertEquals(policy.equals("message") ? "节点执行失败，请检查输入或查看执行记录。" : "workflow_tool_arguments_rejected",
+                    ((Map<?, ?>) messages.getFirst()).get("content"));
+            assertEquals(ControlledWorkflowExecution.Boundary.COMPLETED, checkpoints.getLast().boundary());
+        }
+        verify(fixture.worker, never()).wake(any());
+        verifyNoInteractions(fixture.store);
+    }
+
+    @Test void technicalAdmissionRejectionsKeepTheirOriginalFailureInsteadOfFollowingOnError() {
+        for (RuntimeException original : List.of(new ExecutionStore.Rejection("workflow_node_request_rejected"),
+                new IllegalStateException("workflow_node_storage_unavailable"))) {
+            var fixture = new RejectedAdmissionFixture(original);
+            var visited = new ArrayList<String>();
+            var request = new ControlledWorkflowExecution.Request(toolGraph("goto:recover"), Map.of(), "", "session",
+                    null, null, "instance", "1", List.of(), "execution", Map.of("end_user_id", 1L), null);
+            var thrown = assertThrows(RuntimeException.class, () -> new StateMachineEngine().runControlled(request,
+                    new ControlledWorkflowExecution.Hooks() {
+                        public void beforeNode(String id) { visited.add(id); }
+                        public void checkpoint(ControlledWorkflowExecution.Checkpoint value) { }
+                        public com.skillforge.core.workflow.execution.node.NodeOutcome executeExternalNode(NodeExecutionContext node) {
+                            return fixture.subject.execute(fixture.actor, null, fixture.execution, null, fixture.inputs, node);
+                        }
+                    }));
+            assertSame(original, thrown);
+            assertEquals(List.of("calculate"), visited);
+            verify(fixture.worker, never()).wake(any());
+            verifyNoInteractions(fixture.store);
+        }
+    }
+
     private static WorkflowModels.Workflow toolGraph(String policy) {
         var tool=new LinkedHashMap<String,Object>(Map.of("id","calculate","type","tool","tool","calculate_expression","args",Map.of("expression","1/0"),"result_to","state.tool_result"));
         if(policy!=null)tool.put("on_error",policy);
@@ -123,6 +183,44 @@ class AgentRuntimeWorkflowNodesTest {
     }
 
     private record ToolFixture(AgentRuntimeWorkflowNodes subject,ExecutionStore store,ExecutionStore.Run run,TypedPayload original) { }
+
+    private static final class RejectedAdmissionFixture {
+        final AgentRuntimeWorkflowNodeExecutions nodes = mock(AgentRuntimeWorkflowNodeExecutions.class);
+        final ExecutionStore store = mock(ExecutionStore.class);
+        final AgentRuntimeExecutionWorker worker = mock(AgentRuntimeExecutionWorker.class);
+        final ExecutionRecord execution = mock(ExecutionRecord.class);
+        final SdkWorkflowPortal.NodeInputs inputs = mock(SdkWorkflowPortal.NodeInputs.class);
+        final VerifiedIdentity actor;
+        final AgentRuntimeWorkflowNodes subject;
+
+        RejectedAdmissionFixture(RuntimeException failure) {
+            var tenant = new TenantId("1");
+            var owner = SessionOwner.user(new SessionRef(tenant, "session"), new AgentId("agent"), new EndUserId(1));
+            var input = new InputId("input");
+            var identity = new RunIdentity(owner, new AgentId("agent"), input, new RunRef(tenant, "parent"),
+                    new TraceEnvelope("trace", "span", input, Optional.empty()), new ResultRef("actor"),
+                    new RunRequester.EndUser(owner.requireUser()), Optional.empty(), new RunOriginRef(tenant, "input:input"));
+            actor = new VerifiedIdentity(new PrincipalRef.SystemPrincipal(tenant, "host"), owner, Set.of("tool.invoke"), 1, new ResultRef("actor"));
+            when(execution.owner()).thenReturn(identity);
+            when(execution.executionRef()).thenReturn(new ExecutionRef(tenant, "execution"));
+            var registered = mock(ExecutionStore.DispatchResult.Registered.class);
+            var prepared = mock(ExecutionStore.Prepared.class);
+            var source = mock(SdkWorkflowPortal.RegisteredSource.class);
+            when(source.registered()).thenReturn(registered);
+            when(source.prepared()).thenReturn(prepared);
+            when(inputs.registered()).thenReturn(Optional.of(source));
+            var parent = mock(ExecutionStore.Run.class);
+            when(registered.run()).thenReturn(parent);
+            var parents = mock(AgentRuntimeExecutionSources.class);
+            when(parents.extraParameters(parent)).thenReturn(Optional.empty());
+            when(nodes.admit(eq(registered), eq(prepared), isNull(), any(), eq(Optional.empty()))).thenThrow(failure);
+            @SuppressWarnings("unchecked") ObjectProvider<AgentRuntimeExecutionWorker> workers = mock(ObjectProvider.class);
+            when(workers.getObject()).thenReturn(worker);
+            subject = new AgentRuntimeWorkflowNodes(nodes, store, workers, mock(PortalOutcomeCodec.class),
+                    mock(AgentExecutionCodec.class), new ObjectMapper(), mock(AgentRuntimeWorkflowScripts.class), parents,
+                    mock(WorkflowTestRuntimePolicy.class));
+        }
+    }
 
     @Test void modelNodeStopsOnKnownIncompleteOutputAndAcceptsCompleteOutput() {
         for (var finish : List.of("length", "content_filter", "stop")) {

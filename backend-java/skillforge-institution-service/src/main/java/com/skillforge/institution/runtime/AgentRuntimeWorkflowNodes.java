@@ -46,7 +46,13 @@ public final class AgentRuntimeWorkflowNodes implements SdkWorkflowPortal.Extern
         if("script".equals(node.node().type()))scripts.prepareOnly(identity,lease,execution,control,inputs,node);
         var source=new WorkflowNodeSource.Source(execution,key(execution,node),inputs,node);
         workers.getObject().observeReady(WorkflowNodeSource.runIdentity(source.identity()).runRef());
-        var admitted=nodes.admit(registered.registered(),registered.prepared(),lease,source,parents.extraParameters(registered.registered().run()));var run=admitted.run();
+        ExecutionStore.AdmissionResult admitted;
+        try {
+            admitted=nodes.admit(registered.registered(),registered.prepared(),lease,source,parents.extraParameters(registered.registered().run()));
+        } catch (WorkflowNodeRequests.ToolInputRejected rejected) {
+            return failure(node,"workflow_tool_arguments_rejected");
+        }
+        var run=admitted.run();
         if(run.phase()==ExecutionStore.Phase.READY||run.phase()==ExecutionStore.Phase.AWAITING_RESULT)workers.getObject().wake(run.identity().runRef());
         return apply(node,run);
     }
