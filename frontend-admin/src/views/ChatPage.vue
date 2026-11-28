@@ -708,7 +708,9 @@
                 {{ artifactStatusLabels[row.status as ChatArtifact['status']] }}
               </ElTag>
             </template></ElTableColumn
-          ><ElTableColumn min-width="160" label="后续处理"
+          >
+          <!-- @vue-generic {ChatArtifact} -->
+          <ElTableColumn min-width="160" label="后续处理"
             ><template #default="{ row }">
               <ElButton
                 link
@@ -717,7 +719,9 @@
                 >引用并继续修改</ElButton
               >
             </template></ElTableColumn
-          ><ElTableColumn min-width="360" label="文件"
+          >
+          <!-- @vue-generic {ChatArtifact} -->
+          <ElTableColumn min-width="360" label="文件"
             ><template #default="{ row }"
               ><div v-for="file in row.files" :key="file.file_id" class="toolbar">
                 <span>{{ file.path }}</span

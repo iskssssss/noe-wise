@@ -1123,7 +1123,7 @@ describe('结果未知后的原运行核对', () => {
         ...snapshot([
           {
             ...process('run:A', 7, 'running'),
-            presentation: { title: '在途模型', summary: '已登记' }
+            presentation: { title: '在途模型', summary: '已登记', results: [], references: [] }
           },
           { ...process('child', 8, 'waiting'), root_run_id: 'run:A' },
           { ...process('finished', 9, 'succeeded'), run_id: 'run:A', root_run_id: 'run:A' }
