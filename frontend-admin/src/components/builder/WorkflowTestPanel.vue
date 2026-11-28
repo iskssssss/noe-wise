@@ -229,6 +229,7 @@ const statusLabels: Record<string, string> = {
   ready: '资源已创建',
   running: '运行中',
   waiting: '等待回复',
+  uncertain: '结果待核实',
   completed: '已完成',
   failed: '失败',
   cancelled: '已取消',
@@ -2094,7 +2095,10 @@ onBeforeUnmount(() => {
         <p v-if="recovery.closing && !closed" class="test-warning" role="status">
           已请求关闭，正在确认运行是否结束；确认前不会接受新的输入。
         </p>
-        <p v-if="receipt && !closed && !recovery.closing" class="admin-field-help">
+        <p
+          v-if="receipt && !closed && !recovery.closing && receipt.status !== 'uncertain'"
+          class="admin-field-help"
+        >
           {{
             runFinished
               ? '本次执行已结束。关闭测试后仍保留消息与执行记录，并可开始新测试。'

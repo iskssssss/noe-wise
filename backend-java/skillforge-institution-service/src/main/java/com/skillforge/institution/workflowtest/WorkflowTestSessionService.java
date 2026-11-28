@@ -291,11 +291,17 @@ public class WorkflowTestSessionService {
     private Receipt receipt(WorkflowTestRegistry.Snapshot test) {
         var run=store.load(runRef(test));String runStatus=run.map(value->value.status().name().toLowerCase(Locale.ROOT)).orElse(null);
         String closeStatus=switch(test.getStatus()){case "closed"->"closed";case "closing"->"cancelling";default->"open";};
-        String status="closed".equals(test.getStatus())?"closed":"closing".equals(test.getStatus())?"cancelling":run.map(value->value.phase()==ExecutionStore.Phase.WAITING?"waiting":value.phase()==ExecutionStore.Phase.FINISHED?runStatus:"running").orElse("ready");
+        String status="closed".equals(test.getStatus())?"closed":"closing".equals(test.getStatus())?"cancelling":run.map(value->switch(value.phase()) {
+            case WAITING -> "waiting";
+            case UNCERTAIN -> "uncertain";
+            case FINISHED -> runStatus;
+            default -> "running";
+        }).orElse("ready");
         return new Receipt(test.getId().toString(),test.getRequestId(),status,new SourceReceipt(test.getSourceKind(),test.getSourceWorkflowId(),test.getSourceDraftRevision(),
                 test.getSourceDefinitionVersionId()==null?null:test.getSourceDefinitionVersionId().toString(),test.getSourceHash()),test.getSessionId(),test.getAgentId().toString(),test.getEndUserId().toString(),
                 test.getInitialInputId(),test.getInitialMessage(),test.getExpiresAt(),run.map(value->value.identity().runRef().runId()).orElse(null),runStatus,closeStatus,
-                "closing".equals(test.getStatus())?"等待原执行、未知结果或取消清理收敛":null);
+                "closing".equals(test.getStatus())?"等待原执行、未知结果或取消清理收敛":
+                        "uncertain".equals(status)?"执行结果尚未确认。请查看执行追踪核实原调用，不要重复发起测试。":null);
     }
     public void requireBindings(long tenant,WorkflowInstallationBindings selected) {
         for(var binding:selected.capabilities()) {

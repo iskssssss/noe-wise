@@ -373,6 +373,44 @@ describe('工作流公开输出与执行终态', () => {
     )
     mocks.get.mockResolvedValue(receipt({ status: runStatus, runId: 'run:1', runStatus }))
   }
+  it('执行结果未知时保留原测试核对入口，不显示运行中或承诺继续执行', async () => {
+    restoreTest('suspended')
+    mocks.get.mockResolvedValue(
+      receipt({
+        status: 'uncertain',
+        runId: 'run:1',
+        runStatus: 'suspended',
+        blockingReason: '执行结果尚未确认。请查看执行追踪核实原调用，不要重复发起测试。'
+      })
+    )
+    const wrapper = render()
+    await flushPromises()
+    expect(dom().text()).toContain('已保存草稿 · 修订 7 · 结果待核实')
+    expect(dom().text()).toContain('请查看执行追踪核实原调用，不要重复发起测试')
+    expect(dom().text()).not.toContain('关闭面板后测试仍会继续')
+    expect(dom().text()).not.toContain('本次执行已结束')
+    expect(button(wrapper, '取消并关闭测试').exists()).toBe(true)
+    expect(dom().text()).not.toContain('开始新测试')
+    expect(dom().find('.test-trace-link').attributes('data-root')).toBe('initial:1')
+
+    await button(wrapper, '查询测试状态').trigger('click')
+    await flushPromises()
+    expect(mocks.get).toHaveBeenLastCalledWith('test:1', expect.anything())
+    expect(dom().text()).toContain('结果待核实')
+    expect(mocks.create).not.toHaveBeenCalled()
+    expect(mocks.submit).not.toHaveBeenCalled()
+
+    mocks.get.mockResolvedValue(
+      receipt({ status: 'completed', runId: 'run:1', runStatus: 'completed' })
+    )
+    await button(wrapper, '查询测试状态').trigger('click')
+    await flushPromises()
+    expect(dom().text()).toContain('本次执行已结束')
+    expect(dom().text()).not.toContain('结果待核实')
+    expect(dom().text()).not.toContain('请查看执行追踪核实原调用')
+    expect(mocks.create).not.toHaveBeenCalled()
+    expect(mocks.submit).not.toHaveBeenCalled()
+  })
   it.each(['completed', 'failed', 'cancelled', 'terminated'])(
     '%s 后停止运行轮询，关闭仍保留原测试身份与历史',
     async (runStatus) => {
