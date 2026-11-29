@@ -2,6 +2,7 @@ package com.skillforge.core.capability.connector;
 
 import com.fasterxml.jackson.core.JsonPointer;
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.LinkedHashMap;
@@ -36,7 +37,10 @@ public class JsonQueryToolHandler implements PlatformToolHandler {
         String pointer = args.get("pointer") == null ? "" : String.valueOf(args.get("pointer"));
         try {
             JsonNode source = args.get("value") instanceof String text
-                    ? objectMapper.readTree(text) : objectMapper.valueToTree(args.get("value"));
+                    ? objectMapper.readerFor(JsonNode.class)
+                            .with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+                            .readValue(text)
+                    : objectMapper.valueToTree(args.get("value"));
             JsonNode result = source.at(JsonPointer.compile(pointer));
             Map<String, Object> response = new LinkedHashMap<>();
             response.put("success", true);

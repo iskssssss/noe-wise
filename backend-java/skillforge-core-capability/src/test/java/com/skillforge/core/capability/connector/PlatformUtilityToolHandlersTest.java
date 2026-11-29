@@ -1,5 +1,6 @@
 package com.skillforge.core.capability.connector;
 
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -11,6 +12,7 @@ import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /** 平台无外部依赖工具的契约测试。 */
 class PlatformUtilityToolHandlersTest {
@@ -150,6 +152,53 @@ class PlatformUtilityToolHandlersTest {
             assertTrue(result.containsKey("error"));
             assertFalse(result.containsKey("found"));
         }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", " \t\r\n ", "{\"id\":1}{\"id\":2}", "{\"id\":1} trailing"})
+    void jsonQueryRejectsTextWithoutExactlyOneCompleteJsonValue(String text) {
+        var handler = new JsonQueryToolHandler(objectMapper);
+        var result = handler.execute(Map.of("value", text, "pointer", ""), PlatformToolTestContext.create());
+
+        assertAll(
+                () -> assertEquals(false, result.get("success")),
+                () -> assertTrue(handler.isError(result)),
+                () -> assertTrue(result.get("error") instanceof String),
+                () -> assertFalse(result.containsKey("found")),
+                () -> assertFalse(result.containsKey("value")));
+    }
+
+    @Test
+    void jsonQueryPreservesCompleteJsonTextAndMissingFields() {
+        var handler = new JsonQueryToolHandler(objectMapper);
+        var context = PlatformToolTestContext.create();
+
+        var rootString = handler.execute(Map.of("value", " \t\"Ada\"\r\n", "pointer", ""), context);
+        assertEquals(Map.of("success", true, "found", true, "value", "Ada"), rootString);
+        assertFalse(handler.isError(rootString));
+
+        var emptyObject = handler.execute(Map.of("value", " {} ", "pointer", ""), context);
+        assertEquals(Map.of("success", true, "found", true, "value", Map.of()), emptyObject);
+        assertFalse(handler.isError(emptyObject));
+
+        var missing = handler.execute(Map.of("value", "{}", "pointer", "/missing"), context);
+        assertEquals(true, missing.get("success"));
+        assertEquals(false, missing.get("found"));
+        assertTrue(missing.containsKey("value"));
+        assertEquals(null, missing.get("value"));
+        assertFalse(handler.isError(missing));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"\"\"", "[1,false,null]", "100", "false"})
+    void jsonQueryPreservesOtherCompleteJsonRoots(String text) throws Exception {
+        var handler = new JsonQueryToolHandler(objectMapper);
+        var result = handler.execute(Map.of("value", text, "pointer", ""), PlatformToolTestContext.create());
+
+        assertEquals(true, result.get("success"));
+        assertEquals(true, result.get("found"));
+        assertEquals(objectMapper.readTree(text), objectMapper.valueToTree(result.get("value")));
+        assertFalse(handler.isError(result));
     }
 
     @Test
