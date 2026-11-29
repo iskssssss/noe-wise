@@ -6,6 +6,7 @@ import com.skillforge.core.workflow.execution.ControlledWorkflowExecution.*;
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -29,6 +30,50 @@ class StateMachineEngineControlledTest {
         assertEquals("completed", engine.runControlled(request(workflow, resume), hooks).get("status"));
         assertEquals(Boundary.COMPLETED, checkpoints.getLast().boundary());
         assertEquals("done", checkpoints.getLast().messages().getLast().get("content"));
+    }
+
+    @Test
+    void parsedNativeNullAssignmentClearsPreviousValueAndRoutesToClearedResult() {
+        var assignments = new LinkedHashMap<String, Object>();
+        assignments.put("discount", null);
+        assignments.put("new_optional", null);
+        assignments.put("text_null", "\"null\"");
+        assignments.put("bare_null", "null");
+        var workflow = new WorkflowParser().parse("clear-discount", Map.of("entry", "seed", "nodes", List.of(
+                Map.of("id", "seed", "type", "assign", "args", Map.of(
+                        "discount", 100, "untouched", "保留原值", "null", "名为 null 的变量")),
+                Map.of("id", "clear", "type", "assign", "args", assignments),
+                Map.of("id", "branch", "type", "condition"),
+                Map.of("id", "cleared", "type", "output", "message", "已清空"),
+                Map.of("id", "not_cleared", "type", "output", "message", "仍保留旧值")), "edges", List.of(
+                Map.of("from", "seed", "to", "clear"),
+                Map.of("from", "clear", "to", "branch"),
+                Map.of("from", "branch", "to", "cleared", "condition", "${state.discount} == null", "priority", 1),
+                Map.of("from", "branch", "to", "not_cleared", "priority", 0))));
+        var parsedAssignments = workflow.nodes().get(1).args();
+        assertTrue(parsedAssignments.containsKey("discount"));
+        assertNull(parsedAssignments.get("discount"));
+        assertTrue(parsedAssignments.containsKey("new_optional"));
+        assertNull(parsedAssignments.get("new_optional"));
+
+        List<Checkpoint> checkpoints = new ArrayList<>();
+        var result = engine.runControlled(request(workflow, null), hooks(checkpoints));
+        var completed = checkpoints.getLast();
+        assertEquals(100L, checkpoints.getFirst().state().get("discount"));
+        assertAll(
+                () -> assertEquals("completed", result.get("status")),
+                () -> assertEquals(Boundary.COMPLETED, completed.boundary()),
+                () -> assertEquals("cleared", completed.nodeId()),
+                () -> assertEquals("已清空", completed.messages().getLast().get("content")),
+                () -> assertTrue(completed.state().containsKey("discount")),
+                () -> assertNull(completed.state().get("discount")),
+                () -> assertTrue(completed.state().containsKey("new_optional")),
+                () -> assertNull(completed.state().get("new_optional")),
+                () -> assertEquals("null", completed.state().get("text_null")),
+                () -> assertEquals("名为 null 的变量", completed.state().get("bare_null")),
+                () -> assertEquals("名为 null 的变量", completed.state().get("null")),
+                () -> assertEquals("保留原值", completed.state().get("untouched")),
+                () -> assertFalse(completed.state().containsKey("never_assigned")));
     }
 
     @Test

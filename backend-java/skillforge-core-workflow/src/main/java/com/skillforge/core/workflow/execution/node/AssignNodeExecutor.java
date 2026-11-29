@@ -13,7 +13,11 @@ public class AssignNodeExecutor extends WorkflowNodeExecutor {
         WorkflowNode node = ctx.node();
         if (node.args() != null) {
             node.args().forEach((target, source) -> {
-                if (target != null && source != null) {
+                if (target != null) {
+                    if (source == null) {
+                        ctx.state().put(target, null);
+                        return;
+                    }
                     String sourceText = String.valueOf(source);
                     Object value = sourceText.contains("${")
                             ? WorkflowExpressions.interpolate(sourceText, ctx.config(),

@@ -80,6 +80,33 @@ class WorkflowExpressionContractTest {
         assertEquals(8, state.size());
     }
 
+    @Test void assignNativeNullClearsExistingAndCreatesNewValuesWithoutResolvingANamedVariable() {
+        var assignments = new LinkedHashMap<String, Object>();
+        assignments.put("discount", null);
+        assignments.put("new_optional", null);
+        assignments.put("text_null", "\"null\"");
+        assignments.put("bare_null", "null");
+        var workflowNode = mock(WorkflowNode.class);
+        when(workflowNode.args()).thenReturn(assignments);
+        var state = new LinkedHashMap<String, Object>();
+        state.put("discount", 100L);
+        state.put("untouched", "保留原值");
+        state.put("null", "名为 null 的变量");
+
+        new AssignNodeExecutor().doExecute(context(workflowNode, state));
+
+        assertAll(
+                () -> assertTrue(state.containsKey("discount")),
+                () -> assertNull(state.get("discount")),
+                () -> assertTrue(state.containsKey("new_optional")),
+                () -> assertNull(state.get("new_optional")),
+                () -> assertEquals("null", state.get("text_null")),
+                () -> assertEquals("名为 null 的变量", state.get("bare_null")),
+                () -> assertEquals("名为 null 的变量", state.get("null")),
+                () -> assertEquals("保留原值", state.get("untouched")),
+                () -> assertFalse(state.containsKey("never_assigned")));
+    }
+
     /** 运行标识和用户投影只包含生产引擎实际注入的键，不展示不存在的 run_id。 */
     @Test void runtimeAndUserVariablesMatchActualWhitelistedProjection() {
         var vars = StateMachineEngine.buildExtraVars(Map.of(
