@@ -200,7 +200,7 @@ describe('节点编辑的真实变量与原值保留', () => {
     wrappers.push(wrapper)
     await wrapper.get('input[aria-label="连接条件比较值"]').setValue('15.7500')
     expect(wrapper.props('modelValue')).toBe('${state.amount} >= 15.7500')
-    const complex = '${state.amount} > 1 && ${config.enabled} == true'
+    const complex = '${state.amount} > 1 && ${extracted.enabled} == true'
     await wrapper.setProps({ modelValue: complex })
     expect(wrapper.get<HTMLTextAreaElement>('textarea[aria-label="连接条件"]').element.value).toBe(
       complex

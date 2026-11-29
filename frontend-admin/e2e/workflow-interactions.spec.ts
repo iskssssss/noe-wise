@@ -373,7 +373,7 @@ test('流程画布：选节点改属性，端口连线并编辑条件，缩放�
   const connections = page.getByRole('tabpanel', { name: '连接与条件（2）', exact: true })
   const first = connections.locator('.el-table__body tbody tr').first()
   await first.getByText('专业表达式', { exact: true }).click()
-  await first.locator('.cm-content').fill('${config.region} == "杭州"')
+  await first.locator('.cm-content').fill('${state.user_input} == "杭州"')
   await first.getByRole('spinbutton').fill('5')
   await first.getByRole('spinbutton').press('Tab')
   await page.getByRole('tab', { name: '流程设计', exact: true }).click()
@@ -390,7 +390,7 @@ test('流程画布：选节点改属性，端口连线并编辑条件，缩放�
     '完成 ${config.region} 的服务'
   )
   expect(fixture.state().draft?.definition.edges).toEqual([
-    { from: 'start', to: 'reply', condition: '${config.region} == "杭州"', priority: 5 },
+    { from: 'start', to: 'reply', condition: '${state.user_input} == "杭州"', priority: 5 },
     { from: 'reply', to: 'end' }
   ])
   expect(fixture.state().draft?.definition.nodes.every((node) => !('layout' in node))).toBe(true)

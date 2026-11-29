@@ -13,6 +13,11 @@ const props = withDefaults(
   { label: '连接条件' }
 )
 const emit = defineEmits<{ 'update:modelValue': [value: string] }>()
+const conditionVariables = computed(() =>
+  props.variables.filter(
+    (variable) => variable.path.startsWith('state.') || variable.path.startsWith('extracted.')
+  )
+)
 const professional = ref(false)
 let lastEmitted: string | undefined
 const left = ref(''),
@@ -99,7 +104,7 @@ function changeKind() {
       <ElFormItem label="比较变量"
         ><WorkflowVariableSelect
           v-model="left"
-          :options="variables"
+          :options="conditionVariables"
           :disabled="readonly"
           :label="label + '左侧变量'"
           @update:model-value="update"

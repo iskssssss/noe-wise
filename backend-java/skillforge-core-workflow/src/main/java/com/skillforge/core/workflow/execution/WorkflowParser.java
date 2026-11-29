@@ -164,12 +164,16 @@ public class WorkflowParser {
                     "Workflow edge.priority 必须为数字");
         }
         int priority = rawPriority instanceof Number number ? number.intValue() : 0;
-        return new WorkflowEdge(
+        try {
+            return new WorkflowEdge(
                 from,
                 to,
                 optionalString(map, "condition", "Workflow edge " + from + " -> " + to),
                 priority,
                 optionalMap(map, "transfer_context"));
+        } catch (WorkflowCondition.SyntaxException rejected) {
+            throw invalid("连线 " + from + " -> " + to + "：" + rejected.getMessage());
+        }
     }
 
     @SuppressWarnings("unchecked")

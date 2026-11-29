@@ -10,11 +10,40 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /**
  * 工作流解析器单元测试。
  */
 class WorkflowParserTest {
+
+    @ParameterizedTest
+    @ValueSource(strings = {"true", "${config.allowed}", "${user.enabled}", "${runtime.ready}",
+            "len(state.items) > 0", "${state.approved == true}", "${state.approved} ==", "${state.approved} &&",
+            "${state.approved} || || ${state.ready}", "${state.code} matches \"[\"",
+            "${state.code} in [\"A\",]", "${state.code} == unquoted", "${state.code} == \"unterminated",
+            "${state.approved} == true trailing", "${state..approved}"})
+    void conditionSyntaxRejectsMalformedAndForbiddenExpressionsBeforeExecution(String condition) {
+        var definition = Map.<String, Object>of("entry", "branch", "nodes", List.of(
+                Map.of("id", "branch", "type", "condition"), Map.of("id", "done", "type", "end")),
+                "edges", List.of(Map.of("from", "branch", "to", "done", "condition", condition)));
+        var failure = assertThrows(ApiException.class, () -> new WorkflowParser().parse("conditions", definition));
+        assertEquals(org.springframework.http.HttpStatus.UNPROCESSABLE_ENTITY, failure.getStatus());
+    }
+
+    @Test
+    void conditionSyntaxKeepsEmptyAndAbsentConditionsAsDefaultEdges() {
+        for (var edge : List.of(Map.of("from", "branch", "to", "done"),
+                Map.of("from", "branch", "to", "done", "condition", ""),
+                Map.of("from", "branch", "to", "done", "condition", "  "))) {
+            var workflow = new WorkflowParser().parse("default-edge", Map.of("entry", "branch", "nodes", List.of(
+                    Map.of("id", "branch", "type", "condition"), Map.of("id", "done", "type", "end")), "edges", List.of(edge)));
+            assertEquals("done", workflow.edges().getFirst().to());
+            var condition = workflow.edges().getFirst().condition();
+            org.junit.jupiter.api.Assertions.assertTrue(condition == null || condition.isBlank());
+        }
+    }
 
     @Test
     void rawHttpNodeIsRejectedByTargetContract() {

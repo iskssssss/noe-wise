@@ -1,7 +1,11 @@
 package com.skillforge.core.workflow.execution;
 
+import com.fasterxml.jackson.annotation.JsonCreator;
+import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 /**
  * 工作流模型定义。
@@ -83,18 +87,48 @@ public final class WorkflowModels {
         public static ExternalNodeSpec empty() { return new ExternalNodeSpec(null, null, Map.of(), null, Map.of()); }
     }
 
-    /**
-     * 工作流条件边。
-     *
-     * @param from            起始节点 ID
-     * @param to              目标节点 ID
-     * @param condition       条件表达式；为空表示无条件
-     * @param priority        优先级，数值越大越优先
-     * @param transferContext 跨工作流流转参数：key → 变量路径映射，进入 subgraph 节点时
-     *                        插值后合并进子流程初始 state，可空
-     */
-    public record WorkflowEdge(String from, String to, String condition, int priority,
-                               Map<String, Object> transferContext) {
+    /** 工作流条件边；持久身份由五个原始字段确定，不包含派生的编译结果。 */
+    public static final class WorkflowEdge {
+        private final String from;
+        private final String to;
+        private final String condition;
+        private final int priority;
+        private final Map<String, Object> transferContext;
+        private final WorkflowCondition.Expression compiledCondition;
 
+        /**
+         * 原文持久化，AST 仅属于本次装配；checkpoint 恢复时从原文重新编译。
+         * @param from 起始节点 ID
+         * @param to 目标节点 ID
+         * @param condition 条件表达式；为空表示默认边
+         * @param priority 优先级，数值越大越优先
+         * @param transferContext 跨工作流流转参数映射，可空
+         */
+        @JsonCreator
+        public WorkflowEdge(@JsonProperty("from") String from, @JsonProperty("to") String to,
+                @JsonProperty("condition") String condition, @JsonProperty("priority") int priority,
+                @JsonProperty("transferContext") Map<String, Object> transferContext) {
+            this.from = from;
+            this.to = to;
+            this.condition = condition;
+            this.priority = priority;
+            this.transferContext = transferContext;
+            this.compiledCondition = WorkflowCondition.compile(condition);
+        }
+
+        @JsonProperty("from") public String from() { return from; }
+        @JsonProperty("to") public String to() { return to; }
+        @JsonProperty("condition") public String condition() { return condition; }
+        @JsonProperty("priority") public int priority() { return priority; }
+        @JsonProperty("transferContext") public Map<String, Object> transferContext() { return transferContext; }
+        @JsonIgnore public WorkflowCondition.Expression compiledCondition() { return compiledCondition; }
+
+        @Override public boolean equals(Object other) {
+            return other instanceof WorkflowEdge edge && priority == edge.priority
+                    && Objects.equals(from, edge.from) && Objects.equals(to, edge.to)
+                    && Objects.equals(condition, edge.condition) && Objects.equals(transferContext, edge.transferContext);
+        }
+
+        @Override public int hashCode() { return Objects.hash(from, to, condition, priority, transferContext); }
     }
 }

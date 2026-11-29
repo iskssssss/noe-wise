@@ -76,6 +76,38 @@ class WorkflowCheckpointCodecTest {
     }
 
     @Test
+    void compiledConditionIncomingEdgeKeepsItsJsonContractAndResumesAfterCheckpointRoundTrip() throws Exception {
+        var engine = new StateMachineEngine();
+        var incoming = new WorkflowEdge("branch", "human", "${state.large} > 0", 7, Map.of("amount", "state.large"));
+        var afterResponse = new WorkflowEdge("human", "done", "${extracted.action} == 'confirm'", 0, null);
+        var workflow = new Workflow("conditional-recovery", "branch", List.of(node("branch", "condition"),
+                node("human", "human_input"), node("done", "output")), List.of(incoming, afterResponse));
+        var checkpoints = new ArrayList<Checkpoint>();
+        assertEquals("waiting_hitl", engine.runControlled(request(workflow, null), hooks(checkpoints)).get("status"));
+        var waiting = initial().checkpoint(checkpoints.getLast());
+        var encoded = WorkflowCheckpointCodec.encode(waiting);
+        var json = new com.fasterxml.jackson.databind.ObjectMapper();
+        assertEquals(json.valueToTree(Map.of("from", "branch", "to", "human", "condition", "${state.large} > 0",
+                        "priority", 7, "transferContext", Map.of("amount", "state.large"))),
+                json.readTree(encoded.canonicalJson()).path("engine").path("cursor").path("incomingEdge"));
+        var restored = roundTrip(waiting).engine().orElseThrow();
+        assertNotSame(incoming, restored.cursor().incomingEdge());
+        assertEquals(incoming, restored.cursor().incomingEdge());
+        assertEquals(incoming.hashCode(), restored.cursor().incomingEdge().hashCode());
+        var resume = new ControlledWorkflowExecution.Resume(restored.nodeId(), false, restored.state(), restored.extracted(),
+                restored.messages(), restored.cursor());
+        var visited = new ArrayList<String>();
+        var result = engine.runControlled(request(workflow, resume), new ControlledWorkflowExecution.Hooks() {
+            public void beforeNode(String nodeId) { visited.add(nodeId); }
+            public void checkpoint(Checkpoint checkpoint) { checkpoints.add(checkpoint); }
+        });
+        assertEquals("completed", result.get("status"));
+        assertEquals(List.of("human", "done"), visited);
+        assertEquals("完成🚀", checkpoints.getLast().messages().getLast().get("content"));
+        assertEquals(Boundary.COMPLETED, roundTrip(waiting.checkpoint(checkpoints.getLast())).engine().orElseThrow().boundary());
+    }
+
+    @Test
     void bothRealEngineLoopLimitsRoundTrip() {
         for (String type : List.of("start", "assign")) {
             var engine = new StateMachineEngine();

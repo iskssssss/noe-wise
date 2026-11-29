@@ -91,6 +91,46 @@ class StateMachineEngineControlledTest {
     }
 
     @Test
+    void compiledConditionsRouteQuotedLiteralsArraysNestedPathsAndBooleanPrecedence() {
+        record Case(Map<String, Object> state, Map<String, Object> extracted, String condition, boolean matches) {}
+        for (var test : List.of(
+                new Case(Map.of("text", "A && B || C, D"), Map.of(), "${state.text} == \"A && B || C, D\"", true),
+                new Case(Map.of("text", "A && B || C, D"), Map.of(), "${state.text} == 'A && B || C, D'", true),
+                new Case(Map.of("text", "A && B || C, D"), Map.of(), "${state.text} contains '&& B || C'", true),
+                new Case(Map.of("text", "A && B || C, D"), Map.of(), "${state.text} in [\"other\", \"A && B || C, D\", null]", true),
+                new Case(Collections.singletonMap("value", null), Map.of(), "${state.value} in [false, null, 3]", true),
+                new Case(Map.of("items", java.util.Arrays.asList("vip", null, 3)), Map.of(), "${state.items} contains 'vip'", true),
+                new Case(Map.of("order", Map.of("customer", Map.of("name", "林 && 周"))), Map.of(),
+                        "${state.order.customer.name} == '林 && 周'", true),
+                new Case(Map.of(), Map.of("order", Map.of("code", "ORDER-001")), "${extracted.order.code} matches '^ORDER-[0-9]{3}$'", true),
+                new Case(Map.of("code", "ORDER-001"), Map.of(), "${state.code} matches \"^ORDER-\\\\d{3}$\"", true),
+                new Case(Map.of(), Map.of("order", Map.of("code", "INVALID")), "${extracted.order.code} matches '^ORDER-[0-9]{3}$'", false),
+                new Case(Map.of("a", true, "b", false, "c", false), Map.of(), "${state.a} || ${state.b} && ${state.c}", true),
+                new Case(Map.of("a", false, "b", true, "c", false), Map.of(), "${state.a} || ${state.b} && ${state.c}", false),
+                new Case(Map.of("a", true, "b", true), Map.of(), "!${state.a} || ${state.b}", false),
+                new Case(Map.of("a", true, "b", true), Map.of(), "!!${state.a} || ${state.b}", true),
+                new Case(Map.of("ready", true), Map.of(), "${state.ready}", true),
+                new Case(Map.of("ready", false), Map.of(), "${state.ready}", false))) {
+            var workflow = new WorkflowParser().parse("condition-literals", Map.of("entry", "branch", "nodes", List.of(
+                    Map.of("id", "branch", "type", "condition"), Map.of("id", "matched", "type", "end"),
+                    Map.of("id", "fallback", "type", "end")), "edges", List.of(
+                    Map.of("from", "branch", "to", "matched", "condition", test.condition(), "priority", 1),
+                    Map.of("from", "branch", "to", "fallback", "condition", "  ", "priority", 9))));
+            var visited = new ArrayList<String>();
+            var checkpoints = new ArrayList<Checkpoint>();
+            var result = engine.runControlled(new Request(workflow, Map.of(), "", "session", null, null,
+                    "instance", "7", List.of(), "execution", Map.of("end_user_id", 100L),
+                    new StateMachineEngine.InitialState(test.state(), test.extracted())), new Hooks() {
+                public void beforeNode(String nodeId) { visited.add(nodeId); }
+                public void checkpoint(Checkpoint checkpoint) { checkpoints.add(checkpoint); }
+            });
+            assertEquals("completed", result.get("status"), test.condition());
+            assertEquals(List.of("branch", test.matches() ? "matched" : "fallback"), visited, test.condition());
+            assertEquals(Boundary.COMPLETED, checkpoints.getLast().boundary());
+        }
+    }
+
+    @Test
     void numericConditionsKeepAdjacentLargeIntegersDistinctAndCompareDecimalValues() {
         record Case(Number value, String condition, boolean matches) {}
         for (var test : List.of(

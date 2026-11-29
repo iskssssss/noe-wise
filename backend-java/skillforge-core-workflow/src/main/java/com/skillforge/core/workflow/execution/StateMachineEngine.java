@@ -19,7 +19,6 @@ import com.skillforge.core.workflow.execution.node.NodeOutcome;
 import com.skillforge.core.workflow.execution.node.OutputNodeExecutor;
 import com.skillforge.core.workflow.execution.node.WorkflowExpressions;
 import com.skillforge.core.workflow.execution.node.WorkflowNodeExecutor;
-import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -27,7 +26,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.regex.Pattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -125,7 +123,7 @@ public class StateMachineEngine {
             } else if ("start".equals(node.type()) || "end".equals(node.type()) || "condition".equals(node.type())) {
                 if ("end".equals(node.type())) current = null;
                 else {
-                    incomingEdge = nextEdge(workflow, node, state, extracted, request.config(), extraVars);
+                    incomingEdge = nextEdge(workflow, node, state, extracted);
                     current = incomingEdge == null ? null : incomingEdge.to();
                 }
                 cursor.complete(incomingEdge);
@@ -179,7 +177,7 @@ public class StateMachineEngine {
                 incomingEdge = null;
                 current = outcome.gotoNode();
             } else {
-                incomingEdge = nextEdge(workflow, node, state, extracted, request.config(), extraVars);
+                incomingEdge = nextEdge(workflow, node, state, extracted);
                 current = incomingEdge == null ? null : incomingEdge.to();
             }
             cursor.complete(incomingEdge);
@@ -256,144 +254,21 @@ public class StateMachineEngine {
     }
 
     private WorkflowEdge nextEdge(Workflow workflow, WorkflowNode node, Map<String, Object> state,
-            Map<String, Object> extracted, Map<String, Object> config, Map<String, Object> extraVars) {
+            Map<String, Object> extracted) {
         var outgoing = workflow.edges().stream()
                 .filter(edge -> edge.from().equals(node.id()))
                 .sorted((a, b) -> Integer.compare(b.priority(), a.priority()))
                 .toList();
         WorkflowEdge fallback = null;
         for (var edge : outgoing) {
-            if (edge.condition() == null || edge.condition().isBlank()) fallback = edge;
-            else if (evalCondition(edge.condition(), state, extracted, config, extraVars)) return edge;
+            if (edge.compiledCondition() == null) fallback = edge;
+            else if (edge.compiledCondition().test(state, extracted)) return edge;
         }
         return fallback;
     }
 
     private WorkflowNode findNode(Workflow workflow, String id) {
         return workflow.nodes().stream().filter(node -> node.id().equals(id)).findFirst().orElse(null);
-    }
-
-    private boolean evalCondition(String condition, Map<String, Object> state,
-            Map<String, Object> extracted, Map<String, Object> config, Map<String, Object> extraVars) {
-        String expression = condition.trim();
-        boolean negate = false;
-        while (expression.startsWith("!")) {
-            negate = !negate;
-            expression = expression.substring(1).trim();
-        }
-        for (String orPart : splitTopLevel(expression, "||")) {
-            boolean matches = true;
-            for (String andPart : splitTopLevel(orPart, "&&")) {
-                if (!evalUnit(andPart.trim(), state, extracted, config, extraVars)) {
-                    matches = false;
-                    break;
-                }
-            }
-            if (matches) return !negate;
-        }
-        return negate;
-    }
-
-    private boolean evalUnit(String unit, Map<String, Object> state, Map<String, Object> extracted,
-            Map<String, Object> config, Map<String, Object> extraVars) {
-        if (unit.isBlank()) return true;
-        for (String operator : new String[]{"contains", "matches", ">=", "<=", "==", "!=", "in", ">", "<"}) {
-            int index = findOperator(unit, operator);
-            if (index >= 0) {
-                String leftText = unit.substring(0, index).trim();
-                Object left = leftText.startsWith("${") && leftText.endsWith("}")
-                        ? WorkflowExpressions.resolve(leftText.substring(2, leftText.length() - 1),
-                                config, state, extracted, extraVars)
-                        : WorkflowExpressions.parseLiteral(leftText);
-                Object right = WorkflowExpressions.parseLiteral(unit.substring(index + operator.length()).trim());
-                return applyOperator(operator, left, right);
-            }
-        }
-        Object value = WorkflowExpressions.resolve(unit, config, state, extracted, extraVars);
-        return value != null && !Boolean.FALSE.equals(value);
-    }
-
-    private List<String> splitTopLevel(String expression, String operator) {
-        List<String> parts = new ArrayList<>();
-        int depth = 0;
-        char quote = 0;
-        StringBuilder current = new StringBuilder();
-        for (int i = 0; i < expression.length(); i++) {
-            char c = expression.charAt(i);
-            if (quote != 0) {
-                current.append(c);
-                if (c == '\\' && i + 1 < expression.length()) current.append(expression.charAt(++i));
-                else if (c == quote) quote = 0;
-            } else if (c == '"' || c == '\'') {
-                quote = c;
-                current.append(c);
-            } else if (c == '$' && i + 1 < expression.length() && expression.charAt(i + 1) == '{') {
-                depth++;
-                current.append(c);
-            } else if (c == '}' && depth > 0) {
-                depth--;
-                current.append(c);
-            } else if (depth == 0 && expression.startsWith(operator, i)) {
-                parts.add(current.toString());
-                current.setLength(0);
-                i += operator.length() - 1;
-            } else current.append(c);
-        }
-        parts.add(current.toString());
-        return parts;
-    }
-
-    private int findOperator(String text, String operator) {
-        int depth = 0;
-        char quote = 0;
-        for (int i = 0; i < text.length(); i++) {
-            char c = text.charAt(i);
-            if (quote != 0) {
-                if (c == '\\' && i + 1 < text.length()) i++;
-                else if (c == quote) quote = 0;
-            } else if (c == '"' || c == '\'') quote = c;
-            else if (c == '$' && i + 1 < text.length() && text.charAt(i + 1) == '{') depth++;
-            else if (c == '}' && depth > 0) depth--;
-            else if (depth == 0 && text.startsWith(operator, i)) return i;
-        }
-        return -1;
-    }
-
-    private boolean applyOperator(String operator, Object left, Object right) {
-        return switch (operator) {
-            case "==" -> equalValues(left, right);
-            case "!=" -> !equalValues(left, right);
-            case ">", ">=", "<", "<=" -> {
-                int comparison;
-                if (left instanceof Number l && right instanceof Number r) {
-                    comparison = new BigDecimal(l.toString()).compareTo(new BigDecimal(r.toString()));
-                } else if (left instanceof String l && right instanceof String r) {
-                    comparison = l.compareTo(r);
-                } else {
-                    yield false;
-                }
-                yield switch (operator) {
-                    case ">" -> comparison > 0;
-                    case ">=" -> comparison >= 0;
-                    case "<" -> comparison < 0;
-                    default -> comparison <= 0;
-                };
-            }
-            case "contains" -> left instanceof List<?> list
-                    ? right != null && list.stream().anyMatch(item -> equalValues(item, right))
-                    : left != null && right != null && String.valueOf(left).contains(String.valueOf(right));
-            case "matches" -> left != null && right != null
-                    && Pattern.compile(String.valueOf(right)).matcher(String.valueOf(left)).find();
-            case "in" -> right instanceof List<?> list && list.stream().anyMatch(item -> equalValues(item, left));
-            default -> false;
-        };
-    }
-
-    private boolean equalValues(Object left, Object right) {
-        if (left instanceof Number l && right instanceof Number r) {
-            return new BigDecimal(l.toString()).compareTo(new BigDecimal(r.toString())) == 0;
-        }
-        return Objects.equals(left, right);
     }
 
     public static Map<String, Object> buildExtraVars(Map<String, Object> userProfile, String sessionId,

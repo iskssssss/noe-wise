@@ -73,6 +73,19 @@ class WorkflowInstallationValidatorTest {
     }
 
     @Test
+    void conditionSyntaxRejectsInvalidInstallationBeforeResolvingTargets() {
+        for (var condition : List.of("${state.approved == true}", "${config.allowed}", "${state.code} matches \"[\"")) {
+            var definition = Map.<String, Object>of("entry", "branch", "nodes", List.of(
+                    Map.of("id", "branch", "type", "condition"), Map.of("id", "done", "type", "end")),
+                    "edges", List.of(Map.of("from", "branch", "to", "done", "condition", condition)));
+            assertEquals(HttpStatus.UNPROCESSABLE_ENTITY, assertThrows(ApiException.class,
+                    () -> validator.validateForExecution(TENANT, 11L, definition, WorkflowInstallationBindings.empty())).getStatus());
+            assertRejected(definition, WorkflowInstallationBindings.empty());
+        }
+        org.mockito.Mockito.verifyNoInteractions(catalog, registry, targets, installations);
+    }
+
+    @Test
     void rejectsMissingDuplicateAndWrongTypeCapabilitySlots() {
         Map<String, Object> definition = capabilityDefinition("tool", TOOL_KEY, "*", true);
         assertRejected(definition, WorkflowInstallationBindings.empty());

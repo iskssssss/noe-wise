@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
-import { ElButton, ElInput, ElSelect, ElSwitch } from 'element-plus'
+import { ElButton, ElInput, ElSelect, ElSwitch, ElTree, ElTreeSelect } from 'element-plus'
+import ConditionEditor from './ConditionEditor.vue'
 import WorkflowGovernanceFields from './WorkflowGovernanceFields.vue'
 import WorkflowConfigFields from './WorkflowConfigFields.vue'
 import WorkflowScriptResources from './WorkflowScriptResources.vue'
@@ -12,6 +13,43 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 describe('工作流治理和资源编辑', () => {
+  it('条件规则仅提供状态和提取变量，保留嵌套路径并生成正确表达式', async () => {
+    const wrapper = mount(ConditionEditor, {
+      props: {
+        modelValue: '${state.customer.city} == "杭州"',
+        variables: [
+          { path: 'state.customer.city', label: '客户城市', type: 'string', source: '工作流输入' },
+          { path: 'extracted.city', label: '提取城市', type: 'string', source: '上游提取' },
+          { path: 'config.region', label: '配置区域', type: 'string', source: '工作流配置' },
+          { path: 'user.id', label: '用户标识', type: 'string', source: '用户信息' },
+          { path: 'runtime.session_id', label: '会话标识', type: 'string', source: '运行上下文' }
+        ]
+      }
+    })
+    try {
+      const select = wrapper.getComponent(ElTreeSelect)
+      const tree = select.getComponent(ElTree)
+      expect(tree.vm.getNode('state.customer.city').disabled).toBe(false)
+      expect(tree.vm.getNode('extracted.city').disabled).toBe(false)
+      expect(tree.vm.getNode('config.region')).toBeNull()
+      expect(tree.vm.getNode('user.id')).toBeNull()
+      expect(tree.vm.getNode('runtime.session_id')).toBeNull()
+      expect(wrapper.emitted('update:modelValue')).toBeUndefined()
+
+      select.vm.$emit('update:modelValue', 'extracted.city')
+      await flushPromises()
+      expect(wrapper.emitted('update:modelValue')?.at(-1)).toEqual(['${extracted.city} == "杭州"'])
+
+      await wrapper.setProps({ modelValue: '${config.region} == "杭州"' })
+      expect(select.props('modelValue')).toBe('config.region')
+      expect(wrapper.emitted('update:modelValue')).toHaveLength(1)
+      expect(wrapper.text()).toContain('原引用尚未更改')
+      await wrapper.setProps({ readonly: true })
+      expect(select.props('disabled')).toBe(true)
+    } finally {
+      wrapper.unmount()
+    }
+  })
   it('显式启用消息返回，关闭时保留其他导出字段与输出Schema，只读版本不可切换', async () => {
     const original = { ...recommendedWorkflowCapability(), export_fields: ['result'] }
     const wrapper = mount(WorkflowGovernanceFields, { props: { modelValue: original } })

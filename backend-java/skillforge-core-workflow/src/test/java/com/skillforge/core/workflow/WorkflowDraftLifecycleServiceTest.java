@@ -378,6 +378,43 @@ class WorkflowDraftLifecycleServiceTest {
     }
 
     @Test
+    void conditionSyntaxProblemsRemainEditableAndBlockPublicationWithoutCatalogEffects() {
+        var definition = new LinkedHashMap<>(validDefinition());
+        definition.put("edges", List.of(Map.of("from", "start", "to", "knowledge", "condition", "${state.approved == true}")));
+        var container = container(4L);
+        when(containers.selectOne(any())).thenReturn(container);
+        when(drafts.selectOne(any())).thenReturn(draft(4L, validDefinition()));
+        when(containers.advanceDraftRevision(42L, 7L, 4L, 5L)).thenReturn(1);
+
+        var saved = service.save(7L, "flow", 4L, definition);
+
+        assertEquals(5L, saved.revision());
+        assertEquals(definition, saved.definition());
+        var problem = saved.problems().stream().filter(value -> "WF_CONDITION_SYNTAX".equals(value.code())).findFirst().orElseThrow();
+        assertEquals("error", problem.severity());
+        assertEquals("edges[0].condition", problem.fieldPath());
+        verify(drafts).updateById(any(WorkflowDraftRevisionDO.class));
+        when(drafts.selectOne(any())).thenReturn(draft(5L, saved.definition()));
+        assertEquals(HttpStatus.UNPROCESSABLE_ENTITY,
+                assertThrows(ApiException.class, () -> service.publish(7L, "flow", 5L)).getStatus());
+        verify(versions, never()).insert(any(WorkflowDefinitionVersionDO.class));
+        verify(containers, never()).activateDefinitionVersion(anyLong(), anyLong(), anyLong(), anyLong());
+        org.mockito.Mockito.verifyNoInteractions(capabilityBridge);
+    }
+
+    @Test
+    void conditionSyntaxProblemsIdentifyEachInvalidEdgeWithoutRejectingValidExpressions() {
+        var definition = new LinkedHashMap<>(validDefinition());
+        definition.put("edges", List.of(
+                Map.of("from", "start", "to", "knowledge", "condition", "${state.approved} == true"),
+                Map.of("from", "start", "to", "knowledge", "condition", "${config.allowed}"),
+                Map.of("from", "start", "to", "knowledge", "condition", "${state.code} matches \"[\"")));
+        var problems = new WorkflowDraftValidator().validate(definition).stream().filter(WorkflowValidationProblem::isError).toList();
+        assertEquals(List.of("WF_CONDITION_SYNTAX", "WF_CONDITION_SYNTAX"), problems.stream().map(WorkflowValidationProblem::code).toList());
+        assertEquals(List.of("edges[1].condition", "edges[2].condition"), problems.stream().map(WorkflowValidationProblem::fieldPath).toList());
+    }
+
+    @Test
     void returnsStableProblemsForSchemaGraphAndCapabilityViolations() {
         List<WorkflowValidationProblem> problems = new WorkflowDraftValidator().validate(Map.of(
                 "memory", Map.of(), "entry", "missing",

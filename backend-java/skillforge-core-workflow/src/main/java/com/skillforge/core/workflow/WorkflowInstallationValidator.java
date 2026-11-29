@@ -11,6 +11,7 @@ import com.skillforge.core.capability.ToolVersion;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.skillforge.core.capability.tool.ToolDeployment;
 import com.skillforge.core.shared.exception.ApiException;
+import com.skillforge.core.workflow.execution.WorkflowCondition;
 import com.skillforge.core.workflow.execution.WorkflowDefinitionContract;
 import com.skillforge.core.workflow.mapper.WorkflowInstallationMapper;
 import java.util.HashSet;
@@ -76,6 +77,15 @@ public class WorkflowInstallationValidator {
 
     public void validate(long tenant, long instanceId, Map<String, Object> definition, WorkflowInstallationBindings bindings) {
         WorkflowDefinitionContract.validate(definition);
+        for (var raw : WorkflowDefinitionContract.list(definition.getOrDefault("edges", List.of()), "edges")) {
+            var edge = WorkflowDefinitionContract.object(raw, "edge");
+            Object condition = edge.get("condition");
+            if (condition != null && !(condition instanceof String)) throw invalid("条件表达式必须是文本");
+            try { WorkflowCondition.compile((String) condition); }
+            catch (WorkflowCondition.SyntaxException rejected) {
+                throw invalid("连线 " + edge.get("from") + " -> " + edge.get("to") + "：" + rejected.getMessage());
+            }
+        }
         var requirements = WorkflowDefinitionContract.requirements(definition);
         var selected = unique(bindings.capabilities(), WorkflowInstallationBindings.CapabilityBinding::slot);
         if (!requirements.keySet().containsAll(selected.keySet())) throw invalid("安装包含未声明能力槽");

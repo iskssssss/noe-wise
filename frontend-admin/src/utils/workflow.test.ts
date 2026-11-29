@@ -1669,7 +1669,7 @@ describe('工作流标识与详情元数据映射', () => {
     )
     parsed.nodes[1].x = 520
     const editedEdges: BuilderEdge[] = [
-      { id: 'start-output', source: 'start', target: 'output', condition: 'true' },
+      { id: 'start-output', source: 'start', target: 'output', condition: '${state.ready}' },
       { id: 'output-end', source: 'output', target: 'end' }
     ]
     const saved = workflowDefinition(parsed.nodes, editedEdges, meta) as {
@@ -1684,7 +1684,7 @@ describe('工作流标识与详情元数据映射', () => {
     expect(saved.nodes[2]).toMatchObject({ type: 'output', message: '保存后的结果' })
     expect(saved.nodes.every((n) => n.layout === undefined)).toBe(true)
     expect(saved.edges).toEqual([
-      { from: 'start', to: 'output', condition: 'true' },
+      { from: 'start', to: 'output', condition: '${state.ready}' },
       { from: 'output', to: 'end' }
     ])
     expect(positions).toEqual({

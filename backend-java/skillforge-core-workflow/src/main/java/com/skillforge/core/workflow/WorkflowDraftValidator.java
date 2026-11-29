@@ -1,6 +1,7 @@
 package com.skillforge.core.workflow;
 
 import com.skillforge.core.workflow.dto.response.WorkflowValidationProblem;
+import com.skillforge.core.workflow.execution.WorkflowCondition;
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -95,6 +96,16 @@ public class WorkflowDraftValidator {
             String from = value(edge.get("from"));
             String to = value(edge.get("to"));
             String ref = "edge:" + from + "->" + to;
+            Object condition = edge.get("condition");
+            if (condition != null && !(condition instanceof String)) {
+                problems.add(error("WF_CONDITION_SYNTAX", ref, "edges[" + index + "].condition",
+                        "条件表达式必须是文本"));
+            } else {
+                try { WorkflowCondition.compile((String) condition); }
+                catch (WorkflowCondition.SyntaxException rejected) {
+                    problems.add(error("WF_CONDITION_SYNTAX", ref, "edges[" + index + "].condition", rejected.getMessage()));
+                }
+            }
             if (!ids.contains(from) || !ids.contains(to)) {
                 problems.add(error("WF_GRAPH_EDGE_ENDPOINT", ref, "edges[" + index + "]", "连线端点必须存在"));
             } else if (from.equals(to)) {
