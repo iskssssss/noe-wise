@@ -62,6 +62,72 @@ const contract: WorkflowToolContract = {
   sensitiveFields: []
 }
 describe('上游输出直接选择', () => {
+  it('菜单选项下游可选择响应动作，节点自身与断开菜单不提前提供选择结果', () => {
+    const menu = {
+      ...node('choose', 'menu'),
+      label: '选择处理方式',
+      menuActions: [{ id: 'revise_quote', label: '修改报价', to: 'send' }]
+    }
+    const options = workflowVariables([menu, current], [], 'send')
+    expect(options.find((option) => option.path === 'extracted.action')).toMatchObject({
+      type: 'string',
+      source: '选择处理方式 · choose',
+      sourceNodeId: 'choose',
+      availability: 'conditional'
+    })
+    expect(customVariableError('extracted.action', options)).toBe('')
+    expect(options.some((option) => option.path === 'state.choose')).toBe(false)
+    expect(
+      workflowVariables([menu, current], [], 'choose').some(
+        (option) => option.path === 'extracted.action'
+      )
+    ).toBe(false)
+    expect(
+      workflowVariables([{ ...menu, menuActions: [] }, current], [], 'send').some(
+        (option) => option.path === 'extracted.action'
+      )
+    ).toBe(false)
+    expect(
+      workflowVariables([menu], [], 'choose', undefined, {}, { includeCurrent: true }).find(
+        (option) => option.path === 'extracted.action'
+      )
+    ).toMatchObject({ sourceNodeId: 'choose', availability: 'conditional' })
+  })
+  it.each(['menu', 'human_input'])('多个人工响应共享动作字段，%s上游仍标为条件值', (type) => {
+    const first = node('first', type)
+    const second = node('second', 'human_input')
+    const options = workflowVariables(
+      [first, second, current],
+      [
+        { id: 'a', source: 'first', target: 'second' },
+        { id: 'b', source: 'second', target: 'send' }
+      ],
+      'send'
+    )
+    const action = options.find((option) => option.path === 'extracted.action')
+    expect(action).toMatchObject({
+      type: 'string',
+      source: '多个上游节点',
+      availability: 'conditional'
+    })
+    expect(action?.description).toContain('最后一次写入')
+  })
+  it.each([
+    { id: 'response', resultTo: 'extracted.action' },
+    { id: 'action', resultTo: 'extracted' }
+  ])('人工完整响应覆盖动作同名路径时保留最终对象类型：$id', ({ id, resultTo }) => {
+    const human = { ...node(id, 'human_input'), resultTo }
+    const options = workflowVariables(
+      [human, current],
+      [{ id: 'a', source: id, target: 'send' }],
+      'send'
+    )
+    expect(options.find((option) => option.path === 'extracted.action')).toMatchObject({
+      type: 'object',
+      sourceNodeId: id,
+      customChildren: true
+    })
+  })
   it('从真实Schema递归列出对象字段、类型和可选性，数组只列整体且不伪造点字段', () => {
     const options = workflowVariables([script, current], edges, 'send')
     expect(

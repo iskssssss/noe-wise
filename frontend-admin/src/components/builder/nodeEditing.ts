@@ -398,8 +398,8 @@ export function workflowVariables(
         },
         inputSchema
       )
-  let hasHuman = false
-  for (const node of nodes.filter((item) => upstream.has(item.id))) {
+  const upstreamNodes = nodes.filter((item) => upstream.has(item.id))
+  for (const node of upstreamNodes) {
     const conditional =
       (node.id !== currentId &&
         (!roots.length || !reaches(roots, currentId) || reaches(roots, currentId, node.id))) ||
@@ -435,7 +435,6 @@ export function workflowVariables(
       !['llm', 'tool', 'knowledge_query', 'script', 'human_input', 'async_task'].includes(node.type)
     )
       continue
-    hasHuman ||= node.type === 'human_input'
     const target = node.resultTo || 'state'
     if (!/^(?:state|extracted)(?:\.[A-Za-z][A-Za-z0-9_]*)?$/.test(target)) continue
     const root = target.startsWith('extracted') ? 'extracted' : 'state'
@@ -572,14 +571,15 @@ export function workflowVariables(
         }
       )
   }
-  if (hasHuman)
+  for (const node of upstreamNodes.filter((item) => ['human_input', 'menu'].includes(item.type)))
     add({
       path: 'extracted.action',
       label: '人工响应动作',
       type: 'string',
-      source: '人工响应',
+      source: (node.label || node.id) + ' · ' + node.id,
+      sourceNodeId: node.id,
       availability: 'conditional',
-      description: '仅在人工等待恢复时写入。'
+      description: '仅在人工等待恢复时写入，后续人工响应可能覆盖。'
     })
   for (const shared of variables.filter((option) => option.source === '多个上游节点'))
     for (const child of variables.filter((option) => option.path.startsWith(shared.path + '.'))) {

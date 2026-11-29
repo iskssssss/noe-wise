@@ -228,3 +228,26 @@ it('当前节点直接预览真实嵌套输出与类型，卡片统一支持安�
   expect(preview.text()).toContain('state.orders.amount')
   expect(preview.text()).toContain('number')
 })
+
+it('菜单显示动作输出，下游可从来源选择器插入且不提示没有上游结果', async () => {
+  const menu = {
+    ...node('choose', 'menu'),
+    label: '选择处理方式',
+    menuActions: [{ id: 'revise_quote', label: '修改报价', to: 'summary' }]
+  }
+  const summary = { ...node('summary', 'output'), message: '处理动作：' }
+  const wrapper = render(menu, { nodes: [menu, summary], edges: [] })
+  expect(wrapper.get('[aria-label="此节点可用输出"]').text()).toContain('extracted.action')
+  expect(wrapper.find('[data-node-field="resultTo"]').exists()).toBe(false)
+  await wrapper.setProps({ modelValue: summary })
+  const picker = wrapper
+    .findAllComponents(WorkflowVariableSelect)
+    .find((item) => item.props('label') === '向输出消息插入变量')!
+  expect(picker.props('options')).toContainEqual(
+    expect.objectContaining({ path: 'extracted.action', sourceNodeId: 'choose' })
+  )
+  expect(picker.text()).not.toContain('尚无可引用的上游输出')
+  picker.vm.$emit('update:modelValue', '${extracted.action}')
+  await flushPromises()
+  expect(summary.message).toBe('处理动作：${extracted.action}')
+})
