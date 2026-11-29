@@ -26,6 +26,7 @@ import com.skillforge.runtime.core.CoreRuntime;
 import com.skillforge.runtime.json.CodecLimits;
 import com.skillforge.runtime.session.spi.ExecutionStore;
 import java.util.Optional;
+import java.util.OptionalLong;
 import java.util.Set;
 import java.util.List;
 import java.util.LinkedHashMap;
@@ -221,6 +222,163 @@ class AgentRuntimeWorkflowNodesTest {
                     mock(WorkflowTestRuntimePolicy.class));
         }
     }
+
+    @ParameterizedTest
+    @NullSource
+    @ValueSource(strings = {"fail", "message", "goto:recover"})
+    void modelExtractRejectionHonorsConfiguredPolicyWithoutPartialWrites(String policy) throws Exception {
+        for (var output : List.of(new TypedPayload(ModelPort.JSON_OUTPUT_SCHEMA, "{\"order_no\":\"private-order\"}"),
+                new TypedPayload(ModelPort.TEXT_OUTPUT_SCHEMA, "\"private-model-text\""))) {
+            for (var destination : List.of("state", "extracted")) {
+                var fixture = modelFixture(output);
+                var visited = new ArrayList<String>();
+                var checkpoints = new ArrayList<ControlledWorkflowExecution.Checkpoint>();
+                var executed = new ArrayList<NodeExecutionContext>();
+                var originalFields = Map.<String, Object>of("order_no", "existing-order");
+                var request = new ControlledWorkflowExecution.Request(modelExtractGraph(policy, destination, List.of("order_no", "quantity")),
+                        Map.of(), "", "session", null, null, "instance", "1", List.of(), "execution", Map.of("end_user_id", 1L),
+                        new StateMachineEngine.InitialState(originalFields, originalFields));
+                var hooks = new ControlledWorkflowExecution.Hooks() {
+                    public void beforeNode(String id) { visited.add(id); }
+                    public void checkpoint(ControlledWorkflowExecution.Checkpoint value) { checkpoints.add(value); }
+                    public com.skillforge.core.workflow.execution.node.NodeOutcome executeExternalNode(NodeExecutionContext node) {
+                        executed.add(node);
+                        return fixture.subject().apply(node, fixture.run());
+                    }
+                };
+                if (policy == null || policy.equals("fail")) {
+                    var failure = assertThrows(WorkflowNodeFailure.class, () -> new StateMachineEngine().runControlled(request, hooks));
+                    assertEquals("workflow_model_extract_rejected", failure.reason());
+                    assertEquals(List.of("extract_order"), visited);
+                    assertTrue(checkpoints.stream().noneMatch(value -> value.boundary() == ControlledWorkflowExecution.Boundary.COMPLETED));
+                } else {
+                    var result = new StateMachineEngine().runControlled(request, hooks);
+                    assertEquals("completed", result.get("status"));
+                    assertEquals(policy.equals("message") ? List.of("extract_order") : List.of("extract_order", "recover", "end"), visited);
+                    var messages = (List<?>) result.get("messages");
+                    assertEquals(1, messages.size());
+                    assertEquals(policy.equals("message") ? "节点执行失败，请检查输入或查看执行记录。" : "workflow_model_extract_rejected",
+                            ((Map<?, ?>) messages.getFirst()).get("content"));
+                    assertFalse(new ObjectMapper().writeValueAsString(result).contains("private-"));
+                    assertEquals(ControlledWorkflowExecution.Boundary.COMPLETED, checkpoints.getLast().boundary());
+                }
+                assertEquals(1, executed.size());
+                var node = executed.getFirst();
+                assertEquals(Map.of("user_input", "", "order_no", "existing-order", "last_error",
+                        Map.of("node_id", "extract_order", "reason", "workflow_model_extract_rejected")), node.state());
+                assertEquals(originalFields, node.extracted());
+                assertEquals(fixture.original(), fixture.store().material(new TenantId("1"), new ResultRef("result")).orElseThrow().content());
+            }
+        }
+    }
+
+    @Test void modelExtractSuccessPreservesJsonTypesAndExplicitNullBeforeFollowingSuccessEdge() throws Exception {
+        var output = new TypedPayload(ModelPort.JSON_OUTPUT_SCHEMA,
+                "{\"order_no\":\"ORDER-001\",\"quantity\":3,\"approved\":false,\"tags\":[\"fragile\",2],\"metadata\":{\"source\":\"email\"},\"note\":null,\"ignored\":\"not-extracted\"}");
+        var fields = List.of("order_no", "quantity", "approved", "tags", "metadata", "note");
+        for (var destination : List.of("state", "extracted")) {
+            var fixture = modelFixture(output);
+            var visited = new ArrayList<String>();
+            var request = new ControlledWorkflowExecution.Request(modelExtractGraph("goto:recover", destination, fields),
+                    Map.of(), "", "session", null, null, "instance", "1", List.of(), "execution", Map.of("end_user_id", 1L), null);
+            var result = new StateMachineEngine().runControlled(request, new ControlledWorkflowExecution.Hooks() {
+                public void beforeNode(String id) { visited.add(id); }
+                public void checkpoint(ControlledWorkflowExecution.Checkpoint value) { }
+                public com.skillforge.core.workflow.execution.node.NodeOutcome executeExternalNode(NodeExecutionContext node) {
+                    return fixture.subject().apply(node, fixture.run());
+                }
+            });
+            assertEquals("completed", result.get("status"));
+            assertEquals(List.of("extract_order", "success", "end"), visited);
+            var expected = new ObjectMapper().readValue(output.canonicalJson(), Map.class);
+            expected.remove("ignored");
+            if (destination.equals("state")) expected.put("user_input", "");
+            var actual = (Map<?, ?>) result.get(destination);
+            assertEquals(expected, actual);
+            assertTrue(actual.containsKey("note"));
+            assertNull(actual.get("note"));
+            assertEquals(destination.equals("state") ? Map.of() : Map.of("user_input", ""),
+                    result.get(destination.equals("state") ? "extracted" : "state"));
+            assertEquals("订单 ORDER-001 数量 3", ((Map<?, ?>) ((List<?>) result.get("messages")).getFirst()).get("content"));
+            assertEquals(fixture.original(), fixture.store().material(new TenantId("1"), new ResultRef("result")).orElseThrow().content());
+        }
+    }
+
+    @Test void modelExtractDoesNotRecoverFromMalformedStoredReceiptOrStorageFailure() {
+        for (boolean storageFailure : List.of(false, true)) {
+            var fixture = modelFixture(new TypedPayload(ModelPort.JSON_OUTPUT_SCHEMA, "{\"order_no\":\"ORDER-001\",\"quantity\":3}"));
+            var originalFailure = new IllegalStateException("model_receipt_storage_unavailable");
+            if (storageFailure) {
+                when(fixture.store().material(new TenantId("1"), new ResultRef("result"))).thenThrow(originalFailure);
+            } else {
+                when(fixture.store().material(new TenantId("1"), new ResultRef("result"))).thenReturn(Optional.of(
+                        new ExecutionStore.Material(new ResultRef("result"), new TypedPayload(fixture.original().schemaId(), "{"))));
+            }
+            var visited = new ArrayList<String>();
+            var executed = new ArrayList<NodeExecutionContext>();
+            var request = new ControlledWorkflowExecution.Request(modelExtractGraph("goto:recover", "extracted", List.of("order_no", "quantity")),
+                    Map.of(), "", "session", null, null, "instance", "1", List.of(), "execution", Map.of("end_user_id", 1L), null);
+            var thrown = assertThrows(RuntimeException.class, () -> new StateMachineEngine().runControlled(request,
+                    new ControlledWorkflowExecution.Hooks() {
+                        public void beforeNode(String id) { visited.add(id); }
+                        public void checkpoint(ControlledWorkflowExecution.Checkpoint value) { }
+                        public com.skillforge.core.workflow.execution.node.NodeOutcome executeExternalNode(NodeExecutionContext node) {
+                            executed.add(node);
+                            return fixture.subject().apply(node, fixture.run());
+                        }
+                    }));
+            if (storageFailure) assertSame(originalFailure, thrown);
+            else assertInstanceOf(IllegalArgumentException.class, thrown);
+            assertEquals(List.of("extract_order"), visited);
+            assertEquals(Map.of("user_input", ""), executed.getFirst().state());
+            assertEquals(Map.of(), executed.getFirst().extracted());
+            assertTrue(executed.getFirst().messages().isEmpty());
+        }
+    }
+
+    private static WorkflowModels.Workflow modelExtractGraph(String policy, String destination, List<String> fields) {
+        var model = new LinkedHashMap<String, Object>(Map.of("id", "extract_order", "type", "llm", "prompt", "提取订单字段",
+                "extract", fields, "result_to", destination));
+        if (policy != null) model.put("on_error", policy);
+        return new WorkflowParser().parse("extract-order", Map.of("entry", "extract_order", "nodes", List.of(model,
+                Map.of("id", "success", "type", "output", "message", "订单 ${" + destination + ".order_no} 数量 ${" + destination + ".quantity}"),
+                Map.of("id", "recover", "type", "output", "message", "${state.last_error.reason}"),
+                Map.of("id", "end", "type", "end")), "edges", List.of(Map.of("from", "extract_order", "to", "success"),
+                Map.of("from", "success", "to", "end"), Map.of("from", "recover", "to", "end"))));
+    }
+
+    private static ModelFixture modelFixture(TypedPayload output) {
+        var store = mock(ExecutionStore.class);
+        var limits = new CodecLimits(100_000, 10_000, 100);
+        var payloads = new SessionRuntimePayloads();
+        var outcomes = new CoreRuntime(limits, payloads).portalResults(payloads, payloads, payloads);
+        var codec = new AgentExecutionCodec(limits);
+        @SuppressWarnings("unchecked") ObjectProvider<AgentRuntimeExecutionWorker> workers = mock(ObjectProvider.class);
+        var subject = new AgentRuntimeWorkflowNodes(mock(AgentRuntimeWorkflowNodeExecutions.class), store, workers, outcomes, codec,
+                new ObjectMapper(), mock(AgentRuntimeWorkflowScripts.class), mock(AgentRuntimeExecutionSources.class), mock(WorkflowTestRuntimePolicy.class));
+        var tenant = new TenantId("1");
+        var runRef = new RunRef(tenant, "model-node-run");
+        var identity = mock(RunIdentity.class);
+        when(identity.runRef()).thenReturn(runRef);
+        var run = mock(ExecutionStore.Run.class);
+        when(run.phase()).thenReturn(ExecutionStore.Phase.FINISHED);
+        when(run.status()).thenReturn(RunStatus.COMPLETED);
+        when(run.identity()).thenReturn(identity);
+        var action = mock(ExecutionStore.Action.class);
+        when(action.selectedAttempt()).thenReturn(Optional.of("attempt"));
+        var attempt = mock(ExecutionStore.Attempt.class);
+        var result = new ResultRef("result");
+        when(attempt.result()).thenReturn(Optional.of(result));
+        when(store.actions(runRef, 0, 2)).thenReturn(List.of(action));
+        when(store.attempt(runRef, "attempt")).thenReturn(Optional.of(attempt));
+        var original = codec.encodeOutcome(outcomes.encodeModel(PortalCallKind.MODEL_GENERATE,
+                new ModelPort.ModelResult.Completed(output, "model", new ModelPort.ModelUsage(OptionalLong.of(10), OptionalLong.of(5)),
+                        "stop", new ResultRef("model-provider-result"))));
+        when(store.material(tenant, result)).thenReturn(Optional.of(new ExecutionStore.Material(result, original)));
+        return new ModelFixture(subject, store, run, original);
+    }
+
+    private record ModelFixture(AgentRuntimeWorkflowNodes subject, ExecutionStore store, ExecutionStore.Run run, TypedPayload original) { }
 
     @Test void modelNodeStopsOnKnownIncompleteOutputAndAcceptsCompleteOutput() {
         for (var finish : List.of("length", "content_filter", "stop")) {

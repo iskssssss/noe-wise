@@ -115,20 +115,19 @@ public final class AgentRuntimeWorkflowNodes implements SdkWorkflowPortal.Extern
             var model=(ModelResult.Completed)outcomes.decodeModel(outcome,outcome.callKind());
             if("length".equals(model.finishReasonCode()))return failure(node,"model_output_length");
             if("content_filter".equals(model.finishReasonCode()))return failure(node,"model_content_filtered");
-            write(node,object(model.output().canonicalJson()));return NodeOutcome.continueFlow();
+            return write(node,object(model.output().canonicalJson()));
         }
         if(outcome.callKind()==PortalCallKind.TOOL_INVOKE) {
             var actual=((ToolOutcome.Succeeded)outcomes.decodeTool(outcome,outcome.callKind())).observation();
             var value=object(actual.canonicalJson());
             if(SessionRuntimePayloads.TOOL_RESULT_SCHEMA.equals(actual.schemaId())&&value instanceof Map<?,?> result&&Boolean.TRUE.equals(result.get("isError")))
                 return failure(node,"workflow_tool_business_failed");
-            write(node,"script".equals(node.node().type())?object(store.material(run.identity().runRef().tenantId(),attempt.feedback().orElseThrow()).orElseThrow().content().canonicalJson()):value);
-            return NodeOutcome.continueFlow();
+            return write(node,"script".equals(node.node().type())?object(store.material(run.identity().runRef().tenantId(),attempt.feedback().orElseThrow()).orElseThrow().content().canonicalJson()):value);
         }
         Object value=switch(outcome.callKind()) {
             case KNOWLEDGE_EXECUTE -> json.convertValue(((KnowledgePortal.KnowledgeOutcome.Retrieved)outcomes.decodeKnowledge(outcome,outcome.callKind())).bundle(),Map.class);
             default -> throw rejected();
-        };write(node,value);return NodeOutcome.continueFlow();
+        };return write(node,value);
     }
     private ExecutionStore.Attempt selected(ExecutionStore.Run run) {
         var actions=store.actions(run.identity().runRef(),0,2);if(actions.size()!=1)throw rejected();
@@ -138,15 +137,16 @@ public final class AgentRuntimeWorkflowNodes implements SdkWorkflowPortal.Extern
         var identity=node.callIdentity();return new WorkflowNodeCallIdentity(execution.owner(),execution.executionRef(),identity.nodeId(),identity.visit(),identity.call());
     }
     private Object object(String value){try{return json.readValue(value,Object.class);}catch(java.io.IOException invalid){throw rejected();}}
-    private void write(NodeExecutionContext node,Object result) {
+    private NodeOutcome write(NodeExecutionContext node,Object result) {
         String to=Objects.requireNonNullElse(node.node().resultTo(),"state");var destination=to.startsWith("extracted")?node.extracted():node.state();
         if(to.equals("state")||to.equals("extracted")) {
             if(node.node().extract()!=null&&!node.node().extract().isEmpty()) {
-                if(!(result instanceof Map<?,?> fields))throw new WorkflowNodeFailure("workflow_model_extract_rejected");
-                var extracted=new LinkedHashMap<String,Object>();for(String key:node.node().extract()){if(!fields.containsKey(key))throw new WorkflowNodeFailure("workflow_model_extract_rejected");extracted.put(key,fields.get(key));}destination.putAll(extracted);
+                if(!(result instanceof Map<?,?> fields))return failure(node,"workflow_model_extract_rejected");
+                var extracted=new LinkedHashMap<String,Object>();for(String key:node.node().extract()){if(!fields.containsKey(key))return failure(node,"workflow_model_extract_rejected");extracted.put(key,fields.get(key));}destination.putAll(extracted);
             } else destination.put(node.node().id(),result);
         } else if(to.matches("(?:state|extracted)\\.[A-Za-z][A-Za-z0-9_]*"))destination.put(to.substring(to.indexOf('.')+1),result);
         else throw new WorkflowNodeFailure("workflow_result_destination_rejected");
+        return NodeOutcome.continueFlow();
     }
     private static NodeOutcome failure(NodeExecutionContext node,String reason) {
         node.state().put("last_error",Map.of("node_id",node.node().id(),"reason",reason));String policy=node.node().onError();
