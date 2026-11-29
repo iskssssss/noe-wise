@@ -4,6 +4,29 @@ import { defineComponent, h, reactive, ref } from 'vue'
 import { ElForm, ElFormItem, ElInput, ElSelect, ElOption, type FormInstance } from 'element-plus'
 import AgentConfigFields from '@skillforge/shared/admin/AgentConfigFields.vue'
 
+it.each(['', ' \n '])('空提示词草稿可验证，名称仍必填：%j', async (prompt) => {
+  const form = ref<FormInstance>()
+  const value = reactive({ name: '待配置助手', system_prompt: prompt, model_config_id: 'model' })
+  const wrapper = mount(
+    defineComponent({
+      setup: () => () =>
+        h(ElForm, { ref: form, model: value }, () =>
+          h(AgentConfigFields, { modelValue: value, models: [] })
+        )
+    })
+  )
+  try {
+    expect(await form.value!.validate().catch((fields) => fields)).toBe(true)
+    expect(value.system_prompt).toBe(prompt)
+    value.name = ' '
+    const invalid = await form.value!.validate().catch((fields) => fields)
+    expect(invalid).toHaveProperty('name')
+    expect(invalid).not.toHaveProperty('system_prompt')
+  } finally {
+    wrapper.unmount()
+  }
+})
+
 it.each(['文', '😀'])('名称按码点校验，超限保留输入并允许修正：%s', async (character) => {
   const form = ref<FormInstance>()
   const value = reactive({

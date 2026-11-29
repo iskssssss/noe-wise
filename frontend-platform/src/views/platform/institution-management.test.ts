@@ -290,6 +290,9 @@ function formModel(wrapper: VueWrapper) {
 }
 beforeEach(() => {
   vi.clearAllMocks()
+  mocks.detail.mockReset()
+  mocks.update.mockReset()
+  mocks.previewSaved.mockReset()
   mocks.resolveTenant.mockReset()
   sessionStorage.clear()
   mocks.auth = reactive({
@@ -530,7 +533,7 @@ describe('平台公共定义精确修订管理', () => {
     await button(wrapper, '保存并验证').trigger('click')
     await flushPromises()
     await expect.poll(() => wrapper.text()).toContain('请输入名称')
-    expect(wrapper.text()).toContain('请输入系统提示词')
+    expect(wrapper.text()).not.toContain('请输入系统提示词')
     expect(wrapper.text()).toContain('请选择分发方式')
     expect(mocks.create).not.toHaveBeenCalled()
     expect(mocks.previewSaved).not.toHaveBeenCalled()
@@ -585,6 +588,42 @@ describe('平台公共定义精确修订管理', () => {
     expect(wrapper.text()).not.toContain('definition.role_description')
     expect(button(wrapper, '发布').props('disabled')).toBe(true)
   })
+  it.each(['', ' \n '])(
+    '空提示词公共定义先保存精确草稿，再返回发布必填问题：%j',
+    async (prompt) => {
+      const wrapper = await open(AgentTemplateDetailPage, definitionPath)
+      const saved = detail(3)
+      saved.definition.system_prompt = prompt
+      mocks.update.mockResolvedValueOnce(saved)
+      mocks.detail.mockResolvedValueOnce(saved)
+      mocks.previewSaved.mockResolvedValueOnce({
+        validation: {
+          valid: false,
+          issues: [{ path: 'system_prompt', code: 'required', message: '请填写完整系统提示词' }]
+        },
+        impact: null
+      })
+      editPrompt(wrapper, prompt)
+      await flushPromises()
+      await button(wrapper, '保存并验证').trigger('click')
+      await flushPromises()
+      expect(mocks.update).toHaveBeenCalledExactlyOnceWith(
+        definitionId,
+        2,
+        expect.objectContaining({ definition: expect.objectContaining({ system_prompt: prompt }) }),
+        expect.any(String)
+      )
+      expect(mocks.previewSaved).toHaveBeenCalledExactlyOnceWith(definitionId, 3, { silent: true })
+      expect(mocks.update.mock.invocationCallOrder[0]).toBeLessThan(
+        mocks.previewSaved.mock.invocationCallOrder[0]!
+      )
+      expect(formModel(wrapper).system_prompt).toBe(prompt)
+      expect(wrapper.text()).toContain('请填写完整系统提示词')
+      expect(wrapper.text()).not.toContain('操作结果待核对')
+      expect(button(wrapper, '发布').props('disabled')).toBe(true)
+      expect(mocks.publish).not.toHaveBeenCalled()
+    }
+  )
   it('保存等待只显示正在提交，响应丢失后才提供原操作核对', async () => {
     const wrapper = await open(AgentTemplateDetailPage, definitionPath)
     const response = deferred<void>()

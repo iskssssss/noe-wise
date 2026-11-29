@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { mount, flushPromises, type VueWrapper } from '@vue/test-utils'
-import { ElInput, ElMessageBox, ElSelect, ElTabs } from 'element-plus'
+import { ElFormItem, ElInput, ElMessageBox, ElSelect, ElTabs } from 'element-plus'
 import { useRoute } from 'vue-router'
 import { HttpClientError } from '@skillforge/shared/utils/http'
 import { message } from '@skillforge/shared/feedback'
@@ -496,6 +496,86 @@ it('配置未变更时不能保存草稿，修改后可保存并在还原后再�
   await flushPromises()
   expect(button('保存草稿').attributes('disabled')).toBeDefined()
   expect(mocks.update).not.toHaveBeenCalled()
+})
+it.each(['', ' \n '])('空提示词草稿可保存其他配置，发布拒绝保留原发布修订：%j', async (prompt) => {
+  const original = detail()
+  mocks.update.mockImplementationOnce(async (_id, payload) => {
+    const savedDraft = { ...original, ...payload, has_draft_changes: true }
+    mocks.get.mockResolvedValue(savedDraft)
+    return savedDraft
+  })
+  mocks.publishWithReceipt.mockRejectedValueOnce(
+    new HttpClientError({
+      status: 422,
+      code: 'VALIDATION_ERROR',
+      traceId: 'prompt-required',
+      userMessage: 'Agent 未配置 system prompt，请先配置后再发布或启用'
+    })
+  )
+  await render()
+  await edit()
+  const promptField = wrapper
+    .findAllComponents(ElFormItem)
+    .find((item) => item.props('prop') === 'system_prompt')!
+    .getComponent(ElInput)
+  await promptField.setValue(prompt)
+  await button('保存草稿').trigger('click')
+  await flushPromises()
+  expect(mocks.update).toHaveBeenCalledExactlyOnceWith(
+    'agent-1',
+    expect.objectContaining({ name: '本次配置', system_prompt: prompt, model_config_id: 'model' })
+  )
+  expect(promptField.props('modelValue')).toBe(prompt)
+  expect(button('保存草稿').attributes('disabled')).toBeDefined()
+  expect(wrapper.text()).toContain('草稿待发布')
+  expect(wrapper.text()).toContain('发布修订 2')
+  expect(mocks.publishWithReceipt).not.toHaveBeenCalled()
+
+  await button('发布').trigger('click')
+  await flushPromises()
+  expect(mocks.publishWithReceipt).toHaveBeenCalledExactlyOnceWith({
+    agent_id: 'agent-1',
+    request_id: expect.any(String)
+  })
+  expect(wrapper.text()).toContain('发布修订 2')
+  expect(wrapper.text()).toContain('草稿待发布')
+  expect(wrapper.text()).not.toContain('发布结果尚未确认')
+  expect(promptField.props('modelValue')).toBe(prompt)
+  expect(mocks.update).toHaveBeenCalledTimes(1)
+  expect(mocks.saveAndPublish).not.toHaveBeenCalled()
+  expect(mocks.result).not.toHaveBeenCalled()
+  expect(sessionStorage.length).toBe(0)
+  expect(original.system_prompt).toBe('原提示词')
+  expect(original.published_revision).toBe(2)
+})
+it('空提示词保存并发布由服务端拒绝，保留未保存输入和原发布修订', async () => {
+  mocks.saveAndPublish.mockRejectedValueOnce(
+    new HttpClientError({
+      status: 422,
+      code: 'VALIDATION_ERROR',
+      traceId: 'prompt-required',
+      userMessage: 'Agent 未配置 system prompt，请先配置后再发布或启用'
+    })
+  )
+  await render()
+  const promptField = wrapper
+    .findAllComponents(ElFormItem)
+    .find((item) => item.props('prop') === 'system_prompt')!
+    .getComponent(ElInput)
+  await promptField.setValue('')
+  await button('保存并发布').trigger('click')
+  await flushPromises()
+  expect(mocks.saveAndPublish).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ payload: expect.objectContaining({ system_prompt: '' }) })
+  )
+  expect(mocks.update).not.toHaveBeenCalled()
+  expect(mocks.publishWithReceipt).not.toHaveBeenCalled()
+  expect(wrapper.text()).toContain('发布修订 2')
+  expect(wrapper.text()).toContain('有未保存修改')
+  expect(wrapper.text()).not.toContain('保存并发布结果尚未确认')
+  expect(promptField.props('modelValue')).toBe('')
+  expect(button('保存草稿').attributes('disabled')).toBeUndefined()
+  expect(sessionStorage.length).toBe(0)
 })
 it('明确保存发布并试用后，释放忙碌状态并进入同一智能体，不创建会话', async () => {
   allowTrial()

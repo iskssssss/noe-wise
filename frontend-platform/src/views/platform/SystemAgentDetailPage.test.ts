@@ -1,6 +1,14 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
-import { ElButton, ElForm, ElFormItem, ElInputNumber, ElMessageBox, ElSelect } from 'element-plus'
+import {
+  ElButton,
+  ElForm,
+  ElFormItem,
+  ElInput,
+  ElInputNumber,
+  ElMessageBox,
+  ElSelect
+} from 'element-plus'
 import { reactive } from 'vue'
 import SystemAgentDetailPage from './SystemAgentDetailPage.vue'
 import { clearFeedback } from '@skillforge/shared/feedback'
@@ -115,6 +123,65 @@ it('查看完整调试结果不重新执行，切换身份后清除详情', asyn
   mocks.auth.identityVersion++
   await flushPromises()
   expect(document.body.textContent).not.toContain(output)
+})
+
+it.each(['', ' \n '])('空提示词系统草稿可保存，发布拒绝后保留原发布版本：%j', async (prompt) => {
+  const original = await mocks.detail()
+  original.draft.model_config_id = 'model-1'
+  original.status = 'published'
+  original.published_version = 1
+  original.published = structuredClone(original.draft)
+  mocks.models.mockResolvedValue([{ id: 'model-1', name: '模型', kind: 'LLM', enabled: true }])
+  mocks.update.mockImplementationOnce(async ({ config }) => ({
+    ...original,
+    revision: 8,
+    draft: JSON.parse(JSON.stringify(config))
+  }))
+  mocks.publish.mockRejectedValueOnce(
+    new HttpClientError({ status: 422, userMessage: 'system_agent_config_incomplete' })
+  )
+  vi.spyOn(ElMessageBox, 'confirm').mockResolvedValueOnce(
+    'confirm' as Awaited<ReturnType<typeof ElMessageBox.confirm>>
+  )
+  wrapper = mount(SystemAgentDetailPage, {
+    attachTo: document.body,
+    global: { stubs: { RouterLink: true } }
+  })
+  await flushPromises()
+  const fields = wrapper.findAllComponents(ElFormItem)
+  const promptField = fields
+    .find((item) => item.props('prop') === 'system_prompt')!
+    .getComponent(ElInput)
+  await promptField.setValue(prompt)
+  await fields
+    .find((item) => item.props('prop') === 'name')!
+    .getComponent(ElInput)
+    .setValue('待补充指令')
+  await button('保存草稿').trigger('click')
+  await flushPromises()
+  expect(mocks.update).toHaveBeenCalledExactlyOnceWith({
+    agent_id: '901',
+    expected_revision: 7,
+    config: expect.objectContaining({
+      name: '待补充指令',
+      system_prompt: prompt,
+      model_config_id: 'model-1'
+    })
+  })
+  expect(promptField.props('modelValue')).toBe(prompt)
+  expect(wrapper.text()).toContain('当前发布修订 1')
+  expect(wrapper.text()).toContain('草稿待发布')
+  expect(mocks.publish).not.toHaveBeenCalled()
+
+  await button('发布').trigger('click')
+  await flushPromises()
+  expect(mocks.publish).toHaveBeenCalledExactlyOnceWith({ agent_id: '901', expected_revision: 8 })
+  expect(wrapper.text()).toContain('当前发布修订 1')
+  expect(wrapper.text()).toContain('草稿待发布')
+  expect(promptField.props('modelValue')).toBe(prompt)
+  expect(original.published.system_prompt).toBe('提取明确来源的候选')
+  expect(mocks.debug).not.toHaveBeenCalled()
+  expect(mocks.update).toHaveBeenCalledTimes(1)
 })
 
 function prepareToolMount() {

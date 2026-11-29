@@ -323,8 +323,7 @@ function save(continueToPublish = false) {
         throw new Error('工具部署必须属于所选工具')
     }
     const config = form.value
-    if (!config?.name.trim() || !config.system_prompt.trim())
-      throw new Error('名称和系统提示词不能为空')
+    if (!config?.name.trim()) throw new Error('名称不能为空')
     accept(
       await checked('foundation.system_agents.update', () =>
         api.systemAgents.update({

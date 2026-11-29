@@ -92,10 +92,7 @@ const formTipId = useId()
       }}
     </p></ElFormItem
   >
-  <ElFormItem
-    label="系统提示词"
-    prop="system_prompt"
-    :rules="[{ required: true, whitespace: true, message: '请输入系统提示词', trigger: 'blur' }]"
+  <ElFormItem label="系统提示词" prop="system_prompt"
     ><ElInput
       v-described-by="`${helpId}-prompt`"
       :model-value="modelValue.system_prompt"
@@ -106,7 +103,7 @@ const formTipId = useId()
       @update:model-value="update('system_prompt', $event)"
     />
     <p :id="`${helpId}-prompt`" class="admin-field-help">
-      明确智能体职责、处理范围、回复要求和限制。完成后保存配置。
+      明确智能体职责、处理范围、回复要求和限制。草稿可暂时留空，发布前需补齐。
     </p></ElFormItem
   >
 </template>
