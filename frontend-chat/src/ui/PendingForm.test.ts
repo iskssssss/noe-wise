@@ -31,6 +31,62 @@ const pending: Pending = {
   }
 }
 describe('独立工具补参表单', () => {
+  it.each([
+    { minLength: 2, maxLength: 2, text: '𠮷野', valid: true },
+    { minLength: 1, maxLength: 1, text: '😀', valid: true },
+    { minLength: 2, maxLength: 2, text: '𠮷', valid: false },
+    { minLength: 2, maxLength: 2, text: '𠮷野家', valid: false },
+    { minLength: 2, maxLength: 2, text: '山田', valid: true },
+    { minLength: 161, maxLength: 161, text: '😀'.repeat(161), valid: true }
+  ])(
+    '按 Unicode 码点校验工具补参长度：$minLength–$maxLength / valid=$valid',
+    async ({ minLength, maxLength, text, valid }) => {
+      const wrapper = mount(PendingForm, {
+        props: {
+          pending: {
+            ...pending,
+            card: {
+              ...pending.card!,
+              requests: [
+                {
+                  id: 'request',
+                  message: '填写工单简称',
+                  requested_schema: {
+                    type: 'object',
+                    required: ['text'],
+                    properties: {
+                      text: { type: 'string', title: '工单简称', minLength, maxLength }
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          busy: false
+        }
+      })
+      try {
+        const input = wrapper.get('input, textarea')
+        await input.setValue(text)
+        await wrapper.get('form').trigger('submit')
+        await flushPromises()
+        if (valid) {
+          const result = wrapper.emitted('submit')?.[0]?.[0] as ToolSubmission | undefined
+          expect(result).toBeDefined()
+          expect(JSON.parse(result!.tool_input.responses.request.result.canonical_json)).toEqual({
+            action: 'accept',
+            content: { text }
+          })
+        } else {
+          expect(wrapper.emitted('submit')).toBeUndefined()
+          expect(wrapper.text()).toContain('工单简称长度不符合要求')
+        }
+      } finally {
+        wrapper.unmount()
+      }
+    }
+  )
+
   it('历史未恢复时禁止提交，恢复后仍可提交原表单', async () => {
     const wrapper = mount(PendingForm, { props: { pending, busy: false, disabled: true } })
     await wrapper.get('form').trigger('submit')

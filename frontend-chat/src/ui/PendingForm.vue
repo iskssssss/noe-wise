@@ -225,8 +225,9 @@ function validate(schema: Schema, value: unknown, required: boolean) {
     throw new Error(`${label}超出允许范围。`)
   if (
     schema.type === 'string' &&
-    ((typeof schema.minLength === 'number' && String(value).length < schema.minLength) ||
-      (typeof schema.maxLength === 'number' && String(value).length > schema.maxLength))
+    ((typeof schema.minLength === 'number' &&
+      Array.from(String(value)).length < schema.minLength) ||
+      (typeof schema.maxLength === 'number' && Array.from(String(value)).length > schema.maxLength))
   )
     throw new Error(`${label}长度不符合要求。`)
 }
@@ -319,7 +320,6 @@ function validate(schema: Schema, value: unknown, required: boolean) {
               :aria-describedby="helpId(request.id, String(key))"
               :min="schema.minimum"
               :max="schema.maximum"
-              :maxlength="schema.maxLength"
               :required="request.requested_schema.required?.includes(String(key))"
             /><FieldTip :id="helpId(request.id, String(key))">{{
               schemaFieldHelp(
