@@ -169,6 +169,7 @@
         v-described-by="formTipId + '-group-0'"
         :aria-describedby="formTipId + '-group-0'"
         v-model="targetKey"
+        aria-label="对话对象"
         :disabled="!!sessionId || busy || readOnly || sessionsTask.busy.value"
         filterable
         placeholder="选择智能体或团队"
@@ -202,6 +203,7 @@
         v-described-by="formTipId + '-group-0'"
         :aria-describedby="formTipId + '-group-0'"
         :model-value="selectedSession"
+        aria-label="历史会话"
         :disabled="
           busy ||
           sessionsTask.busy.value ||
