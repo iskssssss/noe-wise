@@ -5,6 +5,7 @@ import com.skillforge.runtime.api.port.InvocationControl;
 import com.fasterxml.jackson.core.JsonFactory;
 import com.fasterxml.jackson.core.StreamReadFeature;
 import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
 import com.skillforge.core.billing.invocation.ExternalInvocationGuard;
@@ -59,6 +60,7 @@ final class SystemAgentPlatformToolProvider {
         this.handlers=Objects.requireNonNull(handlers);
         this.external=Objects.requireNonNull(external);
         this.json=new ObjectMapper(JsonFactory.builder().enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION).build())
+                .enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS)
                 .enable(SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS);
     }
 

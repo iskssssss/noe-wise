@@ -274,6 +274,26 @@ class WorkflowNodeRequestsTest {
     }
 
     @Test
+    void workflowToolDecimalBoundsRemainExactDuringAdmissionAndRebuild() throws Exception {
+        var minimum = new BigDecimal("999.9999999999999998");
+        var maximum = new BigDecimal("999.9999999999999999");
+        var constraint = Map.of("properties", Map.of("value", Map.of("properties", Map.of(
+                "quantity", Map.of("type", "number", "minimum", minimum, "maximum", maximum)))));
+        var fixture = new Fixture(List.of(Map.of("name", "validate", "requirement", "validator", "input_schema", constraint)),
+                "validate", Map.of("value", "${state.query}"));
+        for (var accepted : List.of(minimum, maximum)) {
+            var frozen = fixture.requests.freeze(fixture.source(accepted), fixture.profile, Optional.empty());
+            var admission = fixture.admission(frozen);
+            assertEquals(frozen, fixture.requests.rebuildBorrowed(fixture.sql, fixture.source(accepted),
+                    fixture.requests.read(admission.configurationMaterials().getFirst())));
+        }
+        for (var rejected : List.of(new BigDecimal("999.9999999999999997"), new BigDecimal("1000"))) {
+            assertThrows(WorkflowNodeRequests.ToolInputRejected.class,
+                    () -> fixture.requests.freeze(fixture.source(rejected), fixture.profile, Optional.empty()));
+        }
+    }
+
+    @Test
     void toolAliasesSharingOneSlotKeepTheirOwnInputConstraints() throws Exception {
         var declarations = List.<Map<String, Object>>of(
                 Map.of("name", "one", "requirement", "validator", "input_schema", Map.of("properties",

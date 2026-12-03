@@ -33,13 +33,50 @@ import java.util.LinkedHashMap;
 import java.util.ArrayList;
 import java.util.Map;
 import java.time.Instant;
+import java.math.BigDecimal;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.NullSource;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.ObjectProvider;
 
 class AgentRuntimeWorkflowNodesTest {
+    @ParameterizedTest
+    @CsvSource({"999.9999999999999999,low", "1000,high", "1000.0000000000000001,high"})
+    void toolDecimalResultSelectsTheExactThresholdBranch(String decimal, String expectedBranch) {
+        var fixture = toolFixture("{\"content\":[],\"isError\":false,\"structuredContent\":{\"success\":true,\"value\":" + decimal + "}}");
+        var workflow = new WorkflowParser().parse("decimal-threshold", Map.of(
+                "meta", Map.of("capability_requirements", List.of(Map.of("slot", "query", "type", "tool", "capability_id", "json_query", "version_constraint", "*", "required", true)),
+                        "tools", List.of(Map.of("name", "json_query", "requirement", "query"))),
+                "entry", "read_amount", "nodes", List.of(
+                        Map.of("id", "read_amount", "type", "tool", "tool", "json_query", "result_to", "state.queried"),
+                        Map.of("id", "high", "type", "output", "message", "达到复核门槛"),
+                        Map.of("id", "low", "type", "output", "message", "低于复核门槛"),
+                        Map.of("id", "end", "type", "end")),
+                "edges", List.of(
+                        Map.of("from", "read_amount", "to", "high", "condition", "${state.queried.structuredContent.value} >= 1000"),
+                        Map.of("from", "read_amount", "to", "low"),
+                        Map.of("from", "high", "to", "end"), Map.of("from", "low", "to", "end"))));
+        var visited = new ArrayList<String>();
+        var request = new ControlledWorkflowExecution.Request(workflow, Map.of(), "", "session", null, null,
+                "instance", "1", List.of(), "execution", Map.of("end_user_id", 1L), null);
+        var result = new StateMachineEngine().runControlled(request, new ControlledWorkflowExecution.Hooks() {
+            public void beforeNode(String id) { visited.add(id); }
+            public void checkpoint(ControlledWorkflowExecution.Checkpoint value) { }
+            public com.skillforge.core.workflow.execution.node.NodeOutcome executeExternalNode(NodeExecutionContext node) {
+                return fixture.subject().apply(node, fixture.run());
+            }
+        });
+        assertEquals("completed", result.get("status"));
+        assertEquals(List.of("read_amount", expectedBranch, "end"), visited);
+        var queried = (Map<?, ?>) ((Map<?, ?>) result.get("state")).get("queried");
+        var value = ((Map<?, ?>) queried.get("structuredContent")).get("value");
+        assertTrue(value instanceof Number);
+        assertEquals(0, new BigDecimal(decimal).compareTo(new BigDecimal(value.toString())));
+        assertEquals(fixture.original(), fixture.store().material(new TenantId("1"), new ResultRef("result")).orElseThrow().content());
+    }
+
     @ParameterizedTest
     @NullSource
     @ValueSource(strings={"fail","message","goto:recover"})

@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.math.BigDecimal;
 import java.util.List;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -201,6 +202,25 @@ class PlatformUtilityToolHandlersTest {
         assertFalse(handler.isError(result));
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"999.9999999999999999", "1000.0000000000000001",
+            "0.1234567890123456789012345678901234"})
+    void jsonQueryPreservesDecimalTextAcrossScalarAndObjectSelection(String decimal) {
+        var handler = new JsonQueryToolHandler(objectMapper);
+        var context = PlatformToolTestContext.create();
+        for (var args : List.of(
+                Map.<String, Object>of("value", decimal, "pointer", ""),
+                Map.<String, Object>of("value", "{\"amount\":" + decimal + "}", "pointer", "/amount"),
+                Map.<String, Object>of("value", Map.of("amount", new BigDecimal(decimal)), "pointer", "/amount"))) {
+            var result = handler.execute(args, context);
+            assertEquals(true, result.get("success"));
+            assertEquals(true, result.get("found"));
+            assertTrue(result.get("value") instanceof Number);
+            assertEquals(0, new BigDecimal(decimal).compareTo(new BigDecimal(result.get("value").toString())),
+                    "读取 JSON 节点不得舍入原始十进制值");
+        }
+    }
+
     @Test
     void schemaValidatorReturnsAllKnownValidationErrors() {
         JsonSchemaValidateToolHandler handler = new JsonSchemaValidateToolHandler(objectMapper);
@@ -222,6 +242,18 @@ class PlatformUtilityToolHandlersTest {
         assertTrue((Boolean) valid.get("valid"));
         assertFalse((Boolean) invalid.get("valid"));
         assertTrue(((List<?>) invalid.get("errors")).size() >= 3);
+    }
+
+    @Test
+    void schemaValidatorKeepsExactDecimalBounds() {
+        var handler = new JsonSchemaValidateToolHandler(objectMapper);
+        var minimum = new BigDecimal("999.9999999999999998");
+        var maximum = new BigDecimal("999.9999999999999999");
+        var schema = Map.of("type", "number", "minimum", minimum, "maximum", maximum);
+        assertEquals(true, handler.validateValue(minimum, schema).get("valid"));
+        assertEquals(true, handler.validateValue(maximum, schema).get("valid"));
+        assertEquals(false, handler.validateValue(new BigDecimal("999.9999999999999997"), schema).get("valid"));
+        assertEquals(false, handler.validateValue(new BigDecimal("1000"), schema).get("valid"));
     }
 
     @Test

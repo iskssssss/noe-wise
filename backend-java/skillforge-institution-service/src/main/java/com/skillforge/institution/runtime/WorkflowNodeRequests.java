@@ -183,7 +183,7 @@ public final class WorkflowNodeRequests {
         catch (java.io.IOException invalid) { throw rejected(); }
     }
     @SuppressWarnings("unchecked") private Map<String,Object> object(String value) {
-        try { return json.readValue(value, Map.class); } catch (java.io.IOException invalid) { throw rejected(); }
+        try { return json.readerFor(Map.class).with(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS).readValue(value); } catch (java.io.IOException invalid) { throw rejected(); }
     }
     private TypedPayload payload(Object value) {
         try {

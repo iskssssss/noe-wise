@@ -19,6 +19,7 @@ import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.verifyNoInteractions;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.skillforge.common.context.TenantContext;
 import com.skillforge.core.billing.invocation.ExternalInvocationLedger;
 import com.skillforge.core.billing.invocation.ExternalInvocationGuard;
@@ -59,6 +60,7 @@ import com.skillforge.runtime.api.port.VerifiedIdentity;
 import com.skillforge.runtime.session.spi.ExecutionStore;
 import com.skillforge.runtime.api.port.ToolPortal.ToolBinding;
 import java.time.Duration;
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -122,6 +124,31 @@ class AgentRuntimePlatformToolProviderTest {
                 assertEquals(success, body.path("structuredContent").path("success").booleanValue());
             }
         }
+    }
+
+    @Test void platformArgumentsAndResultsPreserveDecimalsThroughTheHandler() throws Exception {
+        var received = new java.util.concurrent.atomic.AtomicReference<Map<String, Object>>();
+        var handler = new PlatformToolHandler() {
+            @Override public String toolName() { return "lookup"; }
+            @Override public Map<String, Object> execute(Map<String, Object> arguments, PlatformToolExecutionContext context) {
+                received.set(arguments);
+                return arguments;
+            }
+        };
+        var fixture = fixture(handler);
+        var direct = directFixture("lookup", "{\"amount\":999.9999999999999999,\"nested\":[1000.0000000000000001],\"text\":\"999.9999999999999999\",\"count\":3}");
+        var result = assertInstanceOf(ToolOutcome.Succeeded.class,
+                fixture.provider.invokeRegistered(direct.receipt().registered(), direct.receipt().prepared(), direct.call()));
+        var expected = new BigDecimal("999.9999999999999999");
+        assertEquals(0, expected.compareTo(new BigDecimal(received.get().get("amount").toString())));
+        assertEquals(0, new BigDecimal("1000.0000000000000001").compareTo(
+                new BigDecimal(((List<?>) received.get().get("nested")).getFirst().toString())));
+        assertEquals("999.9999999999999999", received.get().get("text"));
+        assertEquals(3, received.get().get("count"));
+        var body = new ObjectMapper().reader().with(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS)
+                .readTree(result.observation().canonicalJson());
+        assertEquals(0, expected.compareTo(body.path("structuredContent").path("amount").decimalValue()));
+        assertFalse(body.path("isError").booleanValue());
     }
 
     @Test void unrecognizedBusinessFieldsDoNotBecomeProtocolErrors() throws Exception {

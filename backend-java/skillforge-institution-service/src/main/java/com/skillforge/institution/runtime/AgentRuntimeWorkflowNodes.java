@@ -6,6 +6,7 @@ import com.skillforge.core.workflow.execution.node.WorkflowNodeFailure;
 import com.skillforge.core.workflow.execution.node.WorkflowNodeWait;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.skillforge.core.workflow.runtime.SdkWorkflowPortal;
 import com.skillforge.core.workflow.runtime.WorkflowNodeSource;
 import com.skillforge.runtime.api.*;
@@ -136,7 +137,7 @@ public final class AgentRuntimeWorkflowNodes implements SdkWorkflowPortal.Extern
     private static WorkflowNodeCallIdentity key(ExecutionRecord execution,NodeExecutionContext node) {
         var identity=node.callIdentity();return new WorkflowNodeCallIdentity(execution.owner(),execution.executionRef(),identity.nodeId(),identity.visit(),identity.call());
     }
-    private Object object(String value){try{return json.readValue(value,Object.class);}catch(java.io.IOException invalid){throw rejected();}}
+    private Object object(String value){try{return json.readerFor(Object.class).with(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS).readValue(value);}catch(java.io.IOException invalid){throw rejected();}}
     private NodeOutcome write(NodeExecutionContext node,Object result) {
         String to=Objects.requireNonNullElse(node.node().resultTo(),"state");var destination=to.startsWith("extracted")?node.extracted():node.state();
         if(to.equals("state")||to.equals("extracted")) {

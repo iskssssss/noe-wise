@@ -16,7 +16,7 @@ public class JsonQueryToolHandler implements PlatformToolHandler {
     private final ObjectMapper objectMapper;
 
     public JsonQueryToolHandler(ObjectMapper objectMapper) {
-        this.objectMapper = objectMapper;
+        this.objectMapper = objectMapper.copy().enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS);
     }
 
     @Override
