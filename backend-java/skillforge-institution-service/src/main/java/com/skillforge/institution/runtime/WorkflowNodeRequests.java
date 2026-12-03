@@ -137,7 +137,9 @@ public final class WorkflowNodeRequests {
                         positive(budget,"max_characters"), positive(budget,"timeout_ms")), source.execution().createdAt(), Optional.empty(), true);
                 kind = ExecutionStore.Kind.KNOWLEDGE; target = selected.handle().value();
                 capability = new ResultRef("workflow-node-capability:" + WorkflowNodeSource.identityDigest(source.identity()));
-                request = codec.encodeKnowledgeRequest(new AgentExecutionCodec.KnowledgeCallRequest(selected, query, source.inputs().snapshot(),
+                var snapshot = new CapabilitySnapshotRef(identity.owner().sessionRef(), identity.causationInputId(),
+                        source.inputs().snapshot().snapshotId(), source.inputs().snapshot().generation());
+                request = codec.encodeKnowledgeRequest(new AgentExecutionCodec.KnowledgeCallRequest(selected, query, snapshot,
                         new EventId("workflow-node-source:" + WorkflowNodeSource.identityDigest(source.identity())), "workflow-node-call:" + WorkflowNodeSource.identityDigest(source.identity()),
                         "knowledge_query", new TypedPayload("application/json", "{}")));
                 category = ExecutionBudgetPort.Category.KNOWLEDGE; resources = ExecutionBudgetPort.Resources.call(category,0,0);
@@ -145,7 +147,7 @@ public final class WorkflowNodeRequests {
             case "llm" -> {
                 Objects.requireNonNull(profile); Objects.requireNonNull(model);
                 if (!model.strategy().equals(profile.strategy())) throw rejected();
-                var messages = AgentExecutionTime.append(AgentRuntimeWorkflowPrompts.messages(source.inputs().customPrompt(), node, json),time.orElseThrow(WorkflowNodeRequests::rejected),1);
+                var messages = AgentExecutionTime.append(AgentRuntimeWorkflowPrompts.messages(source.inputs().customPrompt(), node, json, limits),time.orElseThrow(WorkflowNodeRequests::rejected),1);
                 if (messages.stream().mapToLong(value -> value.accountingText().codePointCount(0,value.accountingText().length())).sum() > profile.maxCharacters()) throw rejected();
                 var measured=tokens.measure(profile.tokenizerProfileRef(),model.target(),messages,List.of());
                 if(!measured.messages().equals(messages)||!measured.tools().isEmpty()

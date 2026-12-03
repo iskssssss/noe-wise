@@ -30,6 +30,8 @@ class KnowledgePolicyResourceTest {
         assertTrue(KnowledgePolicyResource.owner("knowledge.execute",new TypedPayload("skillforge.runtime.knowledge.execute-resource.v2",resource.canonicalJson())).isEmpty());
         assertThrows(IllegalArgumentException.class,()->KnowledgePolicyResource.dispatch(run,
                 new CapabilitySnapshotRef(new SessionRef(tenant,"other-session"),run.causationInputId(),"mounts",2),target,request,source,idempotency,action,reference,"fingerprint"));
+        assertThrows(IllegalArgumentException.class,()->KnowledgePolicyResource.dispatch(run,
+                new CapabilitySnapshotRef(owner.sessionRef(),new InputId("other-input"),"mounts",2),target,request,source,idempotency,action,reference,"fingerprint"));
         assertThrows(IllegalArgumentException.class,()->KnowledgePolicyResource.dispatch(run,snapshot,target,request,source,idempotency,
                 new ActionRef(new TenantId("2"),action.actionId()),reference,"fingerprint"));
     }

@@ -6,6 +6,8 @@ import com.skillforge.core.workflow.execution.node.NodeExecutionContext;
 import com.skillforge.core.workflow.execution.node.WorkflowExpressions;
 import com.skillforge.runtime.api.port.ModelPort.ModelMessage;
 import com.skillforge.runtime.api.port.ModelPort.ModelRole;
+import com.skillforge.runtime.json.CodecLimits;
+import com.skillforge.runtime.json.RuntimeJson;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -27,8 +29,8 @@ final class AgentRuntimeWorkflowPrompts {
     /** 消息构建无实例状态。 */
     private AgentRuntimeWorkflowPrompts() { }
 
-    /** 保留节点原模板及引用顺序，仅发送显式引用变量，不附带整份工作流状态或历史。 */
-    static List<ModelMessage> messages(Optional<String> customPrompt, NodeExecutionContext node, ObjectMapper json) {
+    /** 保留节点原模板，仅发送显式引用变量；材料与 checkpoint 使用一致的数值表示。 */
+    static List<ModelMessage> messages(Optional<String> customPrompt, NodeExecutionContext node, ObjectMapper json, CodecLimits limits) {
         String template = node.node().prompt();
         if (template == null) throw new IllegalArgumentException("workflow_node_request_rejected");
         var messages = new ArrayList<ModelMessage>();
@@ -37,7 +39,8 @@ final class AgentRuntimeWorkflowPrompts {
         messages.add(new ModelMessage("workflow-node-prompt", ModelRole.SYSTEM, DATA_BOUNDARY + template));
         try {
             messages.add(new ModelMessage("workflow-node-data", ModelRole.USER,
-                    json.writeValueAsString(Map.of("variables", WorkflowExpressions.promptVariables(template, node)))));
+                    RuntimeJson.writeCanonical(RuntimeJson.parse(
+                            json.writeValueAsString(Map.of("variables", WorkflowExpressions.promptVariables(template, node))), limits))));
         } catch (JsonProcessingException invalid) {
             throw new IllegalArgumentException("workflow_node_prompt_data_invalid", invalid);
         }
