@@ -24,13 +24,36 @@ const left = ref(''),
   operator = ref('=='),
   kind = ref('string'),
   right = ref('')
-const simple = computed(
-  () =>
-    !props.modelValue?.trim() ||
-    /^\$\{[A-Za-z_][\w.]*\}\s*(?:==|!=|>=|<=|>|<|contains|matches|in)\s*(?:"(?:[^"\\]|\\.)*"|'[^']*'|-?\d+(?:\.\d+)?|true|false|null|\[[^\]{}]*\])$/.test(
-      props.modelValue.trim()
+const rule = computed(() => {
+  const match = props.modelValue
+    ?.trim()
+    .match(
+      /^\$\{([A-Za-z_][\w.]*)\}\s*(==|!=|>=|<=|>|<|contains|matches|in)\s*("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|-?\d+(?:\.\d+)?|true|false|null|\[[^\]{}]*\])$/
     )
-)
+  if (!match) return
+  const [, path = '', comparator = '==', literal = ''] = match
+  if (literal.startsWith('"') || literal.startsWith("'")) {
+    // 工作流允许两种引号，也允许在文本内转义单引号。
+    const json = literal.slice(1, -1).replace(/\\.|[^\\]/gsu, (token) => {
+      if (token === "\\'") return "'"
+      return token.startsWith('\\') ? token : JSON.stringify(token).slice(1, -1)
+    })
+    try {
+      return { path, comparator, type: 'string', value: JSON.parse(`"${json}"`) as string }
+    } catch {
+      return
+    }
+  }
+  const type = ['true', 'false'].includes(literal)
+    ? 'boolean'
+    : literal === 'null'
+      ? 'null'
+      : literal.startsWith('[')
+        ? 'array'
+        : 'number'
+  return { path, comparator, type, value: literal }
+})
+const simple = computed(() => !props.modelValue?.trim() || Boolean(rule.value))
 watch(
   () => props.modelValue,
   (value) => {
@@ -40,33 +63,14 @@ watch(
       right.value = ''
       return
     }
-    const match = value
-      .trim()
-      .match(/^\$\{([^{}]+)\}\s*(==|!=|>=|<=|>|<|contains|matches|in)\s*(.*)$/)
-    if (!match || !simple.value) {
+    if (!rule.value) {
       professional.value = true
       return
     }
-    left.value = match[1] ?? ''
-    operator.value = match[2] ?? '=='
-    const raw = match[3] ?? ''
-    if (raw.startsWith('"') || raw.startsWith("'")) {
-      kind.value = 'string'
-      try {
-        right.value = JSON.parse(raw) as string
-      } catch {
-        right.value = raw.slice(1, -1)
-      }
-    } else {
-      kind.value = ['true', 'false'].includes(raw)
-        ? 'boolean'
-        : raw === 'null'
-          ? 'null'
-          : raw.startsWith('[')
-            ? 'array'
-            : 'number'
-      right.value = raw
-    }
+    left.value = rule.value.path
+    operator.value = rule.value.comparator
+    kind.value = rule.value.type
+    right.value = rule.value.value
   },
   { immediate: true }
 )

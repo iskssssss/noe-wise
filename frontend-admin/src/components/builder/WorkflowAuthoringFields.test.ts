@@ -13,6 +13,33 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 describe('工作流治理和资源编辑', () => {
+  it.each([
+    [String.raw`'C:\\内件'`, 'C:\\内件'],
+    [String.raw`'O\'Brien "归档"'`, 'O\'Brien "归档"'],
+    [String.raw`'A\tB'`, 'A\tB'],
+    [String.raw`'\u5f52档'`, '归档'],
+    [String.raw`"O\'Brien"`, "O'Brien"]
+  ])('修改比较方式时保留文本字面量 %s 的原值', async (literal, value) => {
+    const wrapper = mount(ConditionEditor, {
+      props: { modelValue: '${state.path} == ' + literal, variables: [] }
+    })
+    try {
+      expect(
+        wrapper.get<HTMLInputElement>('input[aria-label="连接条件比较值"]').element.value
+      ).toBe(value)
+      const operator = wrapper
+        .findAllComponents(ElSelect)
+        .find((field) => field.props('modelValue') === '==')!
+      operator.vm.$emit('update:modelValue', 'contains')
+      operator.vm.$emit('change', 'contains')
+      await flushPromises()
+      expect(wrapper.emitted('update:modelValue')).toEqual([
+        ['${state.path} contains ' + JSON.stringify(value)]
+      ])
+    } finally {
+      wrapper.unmount()
+    }
+  })
   it('条件规则仅提供状态和提取变量，保留嵌套路径并生成正确表达式', async () => {
     const wrapper = mount(ConditionEditor, {
       props: {
