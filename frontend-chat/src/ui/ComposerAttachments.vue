@@ -60,18 +60,21 @@ async function openPreview(id: string, confirmed: boolean) {
     previewNotice.value = '当前格式暂不支持文本预览；附件已添加，将随消息发送。'
     return
   }
+  const localText = confirmed
+    ? props.attachmentTexts[id]
+    : props.pastedTexts.find((item) => item.id === id)?.text
+  const file = props.attachmentFiles[id]
+  if (localText === undefined && !file) {
+    previewNotice.value = '原文件在当前页面不可预览；已确认的附件仍可随消息发送。'
+    return
+  }
   previewLoading.value = true
   try {
-    const localText = confirmed
-      ? props.attachmentTexts[id]
-      : props.pastedTexts.find((item) => item.id === id)?.text
-    const file = props.attachmentFiles[id]
-    if (localText === undefined && !file) throw new Error('当前草稿的原文件不可用')
     const text = localText ?? (await file!.text())
     if (request === previewRequest) previewText.value = text
   } catch {
     if (request === previewRequest)
-      previewError.value = '暂时无法读取附件原文，请移除后重新选择文件。'
+      previewError.value = '暂时无法读取本地原文；已确认的附件仍可随消息发送。'
   } finally {
     if (request === previewRequest) previewLoading.value = false
   }

@@ -797,7 +797,14 @@ class ChatRuntimeChannelE2ETest extends AbstractIntegrationTest {
         }
         new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
             jdbc.queryForObject("SELECT set_config('app.tenant_id', ?, true)", String.class, tenantId);
-            assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM nw_chat_session_attachments WHERE tenant_id=? AND session_id=? AND mime_type IS NULL", Integer.class, Long.parseLong(tenantId), directorySession));
+            assertEquals(2, jdbc.queryForObject("SELECT count(*) FROM nw_chat_session_attachments WHERE tenant_id=? AND session_id=? AND mime_type IS NULL", Integer.class, Long.parseLong(tenantId), directorySession));
+            assertEquals("recovered attachment evidence", jdbc.queryForObject("""
+                    SELECT convert_from(b.content, 'UTF8')
+                    FROM nw_chat_session_attachments a
+                    JOIN nw_chat_attachment_bodies b
+                      ON b.tenant_id=a.tenant_id AND b.sha256=a.sha256 AND b.size=a.size AND b.format=a.body_format
+                    WHERE a.tenant_id=? AND a.session_id=? AND a.name='recovered.txt' AND a.referenced_at IS NULL
+                    """, String.class, Long.parseLong(tenantId), directorySession));
             assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM nw_chat_session_attachments variant JOIN nw_chat_session_attachments source ON variant.tenant_id=source.tenant_id AND variant.source_media_id=source.id WHERE variant.tenant_id=? AND variant.session_id=? AND source.session_id=variant.session_id AND source.media_transform='source-v1' AND variant.media_transform='normalize-v1'", Integer.class, Long.parseLong(tenantId), directorySession));
         });
         assertEquals(0, provider.requestCount(), "目录验收不得调用模型");

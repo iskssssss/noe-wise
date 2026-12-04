@@ -92,11 +92,61 @@ try {
   assert.equal((await attachment).status(), 200)
   assert.equal((await media).status(), 200)
   await expect(page.getByRole('button', { name: '预览 valid.txt' })).toBeVisible()
-  assert.equal(uploads.length, 2)
+  await page.getByRole('button', { name: '预览 valid.txt' }).click()
+  await expect(page.getByText('upload evidence', { exact: true })).toBeVisible()
+  await page.getByRole('button', { name: '关闭', exact: true }).click()
+
+  let storedAttachment
+  await page.route('**/chat/sessions/attachments/upload', async (route) => {
+    const response = await route.fetch()
+    assert.equal(response.status(), 200)
+    storedAttachment = (await response.json()).data
+    await route.abort()
+  })
+  await input.setInputFiles({
+    name: 'recovered.txt',
+    mimeType: 'text/plain',
+    buffer: Buffer.from('recovered attachment evidence')
+  })
+  await expect(page.getByRole('button', { name: '核对附件' })).toBeEnabled()
+  const uploadStatus = page.getByRole('status').filter({ hasText: 'recovered.txt' })
+  await expect(uploadStatus).toContainText(storedAttachment.id)
+  await page.reload()
+  const lookup = page.waitForResponse(
+    (response) =>
+      new URL(response.url()).pathname.endsWith('/chat/sessions/attachments') &&
+      response.request().method() === 'GET'
+  )
+  await page.getByRole('button', { name: '核对附件' }).click()
+  const result = await lookup
+  assert.equal(result.status(), 200)
+  assert.equal(new URL(result.url()).searchParams.get('session_id'), f.session)
+  const confirmedAttachment = (await result.json()).data.find(
+    (item) => item.id === storedAttachment.id
+  )
+  assert.deepEqual(confirmedAttachment, storedAttachment)
+  await page.getByRole('button', { name: '预览 recovered.txt' }).click()
+  const preview = page.getByRole('dialog', { name: 'recovered.txt' })
+  await expect(preview).toBeVisible()
+  if (process.env.E2E_ATTACHMENT_PREVIEW_SCREENSHOT)
+    await page.screenshot({
+      path: process.env.E2E_ATTACHMENT_PREVIEW_SCREENSHOT,
+      animations: 'disabled'
+    })
+  await expect(preview.getByRole('status')).toHaveText(
+    '原文件在当前页面不可预览；已确认的附件仍可随消息发送。'
+  )
+  await page.getByRole('button', { name: '关闭', exact: true }).click()
+  await expect(page.getByRole('button', { name: '预览 recovered.txt' })).toBeVisible()
+  await expect(page.getByRole('button', { name: '发送消息' })).toBeEnabled()
+  process.stdout.write(
+    `${JSON.stringify({ session: f.session, recovered: confirmedAttachment, uploads, chats })}\n`
+  )
+  assert.equal(uploads.length, 3)
   assert.deepEqual(chats, [])
   assert.deepEqual(errors, [])
   process.stdout.write(
-    'PASS: invalid mixed batch zero POSTs; real attachment and media uploads succeeded; chat submissions=0\n'
+    'PASS: mixed upload validated; original attachment recovered without reupload; chat submissions=0\n'
   )
 } finally {
   if (browser) await browser.close()
