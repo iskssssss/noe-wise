@@ -152,6 +152,9 @@ const composerExpanded = computed(() =>
     c.history.collaboration.selected_active
   )
 )
+const steeringEnded = computed(
+  () => !!c.steering && !c.steering.accepting && runIsTerminal(c.runStates[c.steering.run_id] ?? '')
+)
 const composerHelp = computed(() =>
   c.uploading
     ? '正在上传，请稍候。'
@@ -696,6 +699,18 @@ async function restoreText(id: string, confirmed: boolean) {
   await nextTick()
   messageInputRef.value?.focus()
   messageInputRef.value?.input?.setSelectionRange(caret, caret)
+}
+function draftEndsWithSupplement(text: string) {
+  return c.draft === text || c.draft.endsWith('\n\n' + text)
+}
+async function carrySupplement(commandId: string) {
+  if (!steeringEnded.value || c.composerLocked || c.historyReadFailed || commandBusy.value) return
+  const item = c.steering?.items.find(({ command_id }) => command_id === commandId)
+  if (!item || item.status === 'CONSUMED' || draftEndsWithSupplement(item.text)) return
+  c.draft = [c.draft, item.text].filter(Boolean).join('\n\n')
+  c.setInputMode('message')
+  await nextTick()
+  messageInputRef.value?.focus()
 }
 function saveTeam(team: Team) {
   const index = c.teams.findIndex((item) => item.id === team.id)
@@ -1461,16 +1476,35 @@ const formTipId = useId()
             >
           </div>
           <div v-if="c.steering?.items.length" class="steering-status" aria-label="本轮补充状态">
-            <span v-for="item in c.steering.items" :key="item.command_id" :title="item.text">
-              {{
-                item.status === 'CONSUMED'
-                  ? '✓ 已消费'
-                  : item.status === 'INCLUDED'
-                    ? '已纳入请求'
-                    : '等待纳入'
-              }}
-              · {{ item.text }}
-            </span>
+            <div v-for="item in c.steering.items" :key="item.command_id">
+              <span :title="item.text">
+                {{
+                  item.status === 'CONSUMED'
+                    ? '✓ 已消费'
+                    : item.status === 'INCLUDED'
+                      ? steeringEnded
+                        ? '本轮已结束，消费未确认'
+                        : '已纳入请求'
+                      : steeringEnded
+                        ? '本轮已结束，未纳入请求'
+                        : '等待纳入'
+                }}
+                · {{ item.text }}
+              </span>
+              <ChatButton
+                v-if="steeringEnded && item.status !== 'CONSUMED'"
+                text
+                size="small"
+                :disabled="
+                  c.composerLocked ||
+                  c.historyReadFailed ||
+                  commandBusy ||
+                  draftEndsWithSupplement(item.text)
+                "
+                @click="carrySupplement(item.command_id)"
+                >加入下一条草稿</ChatButton
+              >
+            </div>
           </div>
           <ChatMessageNotice
             v-if="c.steeringError"

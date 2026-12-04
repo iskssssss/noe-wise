@@ -1743,10 +1743,18 @@ input::-webkit-outer-spin-button {
   font-size: 11px;
   color: var(--muted);
 }
-.steering-status > span {
+.steering-status > div {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.steering-status > div > span {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.steering-status > div > button {
+  flex-shrink: 0;
 }
 .composer.is-expanded {
   padding: 16px;

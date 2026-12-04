@@ -21,6 +21,7 @@ import type {
   Reference,
   Session,
   SteeringInput,
+  SteeringState,
   Team,
   Work
 } from './protocol'
@@ -111,12 +112,12 @@ function createState() {
       if (this.inputMode === 'supplement') this.supplementDraft = value
       else this.draft = value
     },
-    runStates: {},
+    runStates: {} as Record<string, string>,
     artifacts: [],
     artifactsRevision: 0,
     artifactsLoading: false,
     artifactsError: '',
-    steering: { items: [] },
+    steering: undefined as SteeringState | undefined,
     steeringSending: false,
     steeringLoading: false,
     steeringError: '',
@@ -2146,6 +2147,44 @@ describe('会话输入控件', () => {
     await flushPromises()
     expect((wrapper.get('textarea').element as HTMLTextAreaElement).value).toBe('下一条消息')
     wrapper.unmount()
+  })
+  it('仅结束运行的未消费补充可加入已有草稿，且不重发原请求', async () => {
+    holder.state.target = 'agent:a'
+    holder.state.sessionId = 's'
+    holder.state.draft = '原有草稿'
+    holder.state.runStates = { run: 'running' }
+    holder.state.steering = {
+      run_id: 'run',
+      accepting: false,
+      items: [
+        { command_id: 'pending', text: '保留原订单号', status: 'PENDING' },
+        { command_id: 'included', text: '核对原门店', status: 'INCLUDED' },
+        { command_id: 'consumed', text: '已处理补充', status: 'CONSUMED' }
+      ]
+    }
+    const wrapper = mount(App, {
+      attachTo: document.body,
+      global: { stubs: { TeamManager: true, ArtifactPanel: true, BrowserDevices: true } }
+    })
+    try {
+      const status = wrapper.get('[aria-label="本轮补充状态"]')
+      const recovery = () =>
+        status.findAll('button').filter((button) => button.text() === '加入下一条草稿')
+      expect(recovery()).toHaveLength(0)
+      holder.state.runStates.run = 'cancelled'
+      await flushPromises()
+      expect(status.text()).toContain('本轮已结束，未纳入请求')
+      expect(status.text()).toContain('本轮已结束，消费未确认')
+      expect(recovery()).toHaveLength(2)
+      await recovery()[0]!.trigger('click')
+      expect(holder.state.draft).toBe('原有草稿\n\n保留原订单号')
+      expect(recovery()[0]!.attributes('disabled')).toBeDefined()
+      expect(holder.state.submit).not.toHaveBeenCalled()
+      expect(holder.state.submitSupplement).not.toHaveBeenCalled()
+      expect(holder.state.steering.items[0]?.status).toBe('PENDING')
+    } finally {
+      wrapper.unmount()
+    }
   })
 })
 
