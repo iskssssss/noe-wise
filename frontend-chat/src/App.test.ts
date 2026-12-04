@@ -364,6 +364,46 @@ describe('对话任务入口与单一侧栏', () => {
       wrapper.unmount()
     }
   })
+  it.each(['original-session', ''])(
+    '连接完成前保留上一次的会话选择（结果 %s）',
+    async (session) => {
+      const connectedClient = holder.state.client
+      Object.assign(holder.state, { client: undefined })
+      let finishConnection!: () => void
+      const pendingConnection = new Promise<void>((resolve) => {
+        finishConnection = resolve
+      })
+      const selection = { clientRef: 'c', target: 'agent:a', session: 'original-session' }
+      sessionStorage.setItem('skillforge.chat.selection', JSON.stringify(selection))
+      sessionStorage.setItem(
+        'skillforge.chat.connection',
+        JSON.stringify({ address: 'http://localhost', mode: 'token', token: 'test', name: '测试' })
+      )
+      holder.state.connect.mockImplementation(async () => {
+        holder.state.connecting = true
+        holder.state.client = connectedClient
+        holder.state.target = 'agent:a'
+        await pendingConnection
+        holder.state.sessionId = session
+        holder.state.connecting = false
+      })
+      const wrapper = mount(App)
+      try {
+        await flushPromises()
+        expect(holder.state.connect).toHaveBeenCalledOnce()
+        expect(JSON.parse(sessionStorage.getItem('skillforge.chat.selection')!)).toEqual(selection)
+        finishConnection()
+        await flushPromises()
+        expect(JSON.parse(sessionStorage.getItem('skillforge.chat.selection')!)).toEqual({
+          ...selection,
+          session
+        })
+      } finally {
+        finishConnection()
+        wrapper.unmount()
+      }
+    }
+  )
   it('未知取消显示显式继续入口，在途禁用且确认后移除', async () => {
     holder.state.target = 'agent:a'
     holder.state.sessionId = 's'

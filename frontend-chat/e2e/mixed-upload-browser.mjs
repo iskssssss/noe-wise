@@ -112,6 +112,7 @@ try {
   const uploadStatus = page.getByRole('status').filter({ hasText: 'recovered.txt' })
   await expect(uploadStatus).toContainText(storedAttachment.id)
   await page.reload()
+  await expect(input).toBeEnabled()
   const lookup = page.waitForResponse(
     (response) =>
       new URL(response.url()).pathname.endsWith('/chat/sessions/attachments') &&

@@ -146,6 +146,59 @@ try {
     )
   }
   assert.equal(restoredDirectoryReads.length, 1)
+  let releaseDirectory
+  const holdDirectory = new Promise((resolve) => {
+    releaseDirectory = resolve
+  })
+  await page.route(
+    (url) => url.pathname === '/api/v1/chat/sessions',
+    async (route) => {
+      await holdDirectory
+      await route.abort().catch(() => {})
+    },
+    { times: 1 }
+  )
+  try {
+    await page.reload()
+    await page.getByRole('button', { name: '打开会话导航' }).click()
+    await expect(history.getByRole('status')).toHaveText('正在读取历史会话…')
+    const savedSession = await page.evaluate(
+      () => JSON.parse(sessionStorage.getItem('skillforge.chat.selection') ?? 'null')?.session
+    )
+    if (fixture.evidence)
+      await page.screenshot({
+        path: join(fixture.evidence, 'interrupted-directory.png'),
+        animations: 'disabled'
+      })
+
+    let historyAfterInterruption
+    page.on('response', (item) => {
+      if (new URL(item.url()).pathname === '/api/v1/chat/history') historyAfterInterruption = item
+    })
+    await page.reload()
+    releaseDirectory()
+    await expect(page.getByRole('textbox', { name: '消息', exact: true })).toBeEnabled()
+    const resumedHistory = historyAfterInterruption
+      ? (await historyAfterInterruption.json()).data
+      : null
+    if (fixture.evidence) {
+      await page.screenshot({
+        path: join(fixture.evidence, 'reloaded-after-interruption.png'),
+        animations: 'disabled'
+      })
+      await writeFile(
+        join(fixture.evidence, 'interrupted-restore.json'),
+        JSON.stringify({ savedSession, resumedHistory, chatSubmissions: chats }, null, 2)
+      )
+    }
+    assert.equal(savedSession, fixture.session)
+    assert.equal(resumedHistory?.session_id, fixture.session)
+    await expect(page.getByRole('region', { name: '会话消息' })).toContainText(
+      '预约复查 目录验收问题'
+    )
+  } finally {
+    releaseDirectory()
+  }
   assert.deepEqual(chats, [])
   assert.deepEqual(errors, [])
   process.stdout.write(

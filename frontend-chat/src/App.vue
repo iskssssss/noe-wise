@@ -670,9 +670,10 @@ onMounted(async () => {
   }
 })
 watch(
-  () => [c.target, c.sessionId, c.clientRef],
+  () => [c.connecting, c.target, c.sessionId, c.clientRef],
   () => {
-    if (!c.client) return
+    // 连接会先选对象、再读原会话；期间的空会话不能覆盖上次选择。
+    if (!c.client || c.connecting) return
     try {
       sessionStorage.setItem(
         'skillforge.chat.selection',
