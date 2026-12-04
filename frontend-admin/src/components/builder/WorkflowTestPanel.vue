@@ -74,6 +74,7 @@ const userInput = ref(''),
   parameterJson = ref('{}'),
   jsonMode = ref(false)
 const userInputEdited = ref(false)
+const parameterJsonEdited = ref(false)
 const formRequiresJson = ref(false)
 const testForm = ref<FormInstance>()
 const inputError = ref<{ field: string; message: string }>()
@@ -462,6 +463,7 @@ function activateForm() {
         edited: userInputEdited.value,
         parameters,
         parameterJson: parameterJson.value,
+        parameterJsonEdited: parameterJsonEdited.value,
         config,
         selections,
         invalidatedSlots,
@@ -480,6 +482,7 @@ function activateForm() {
         edited: boolean
         parameters: Record<string, unknown>
         parameterJson: string
+        parameterJsonEdited: boolean
         config: Record<string, unknown>
         selections: Record<string, string>
         invalidatedSlots?: Record<string, boolean>
@@ -495,6 +498,7 @@ function activateForm() {
   Object.assign(selections, draft?.selections)
   Object.assign(invalidatedSlots, draft?.invalidatedSlots)
   parameterJson.value = draft?.parameterJson ?? '{}'
+  parameterJsonEdited.value = draft?.parameterJsonEdited ?? false
   budget.value = draft?.budget
   jsonMode.value = draft?.jsonMode ?? false
   formRequiresJson.value = draft?.requiresJson ?? false
@@ -503,6 +507,10 @@ function activateForm() {
 function setUserInput(value: string) {
   userInput.value = value
   userInputEdited.value = true
+}
+function setParameterJson(value: string) {
+  parameterJson.value = value
+  parameterJsonEdited.value = true
 }
 function selectValue(value: unknown) {
   return typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean'
@@ -682,7 +690,8 @@ async function readOptions() {
           baseline.parameters[key] = JSON.parse(JSON.stringify(raw.default)) as unknown
       }
     }
-    if (parameterJson.value === '{}') parameterJson.value = JSON.stringify(parameters, null, 2)
+    if (!parameterJsonEdited.value && parameterJson.value === '{}')
+      parameterJson.value = JSON.stringify(parameters, null, 2)
     for (const slot of value.capabilitySlots) {
       const hadSelection = !!selections[slot.slot]
       if (
@@ -1895,11 +1904,12 @@ onBeforeUnmount(() => {
                 :data-test-input-error="inputError?.field === 'json'"
               >
                 <CodeEditor
-                  v-model="parameterJson"
+                  :model-value="parameterJson"
                   label="测试参数 JSON"
                   language="json"
                   height="180px"
                   :readonly="locked"
+                  @update:model-value="setParameterJson"
                 />
               </ElFormItem>
               <template v-else>

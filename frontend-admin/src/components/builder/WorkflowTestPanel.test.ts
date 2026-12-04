@@ -990,6 +990,37 @@ describe('真实Workflow测试面板边界', () => {
     await expectCleanLeave()
   })
 
+  it('重新打开测试时保留显式空 JSON 对象，不补回被删除的可选默认值', async () => {
+    mocks.options.mockImplementation(async (_workflow, source) => {
+      const value = options(source)
+      value.inputSchema = {
+        type: 'object',
+        properties: { customer: { type: 'string', default: '默认客户' } }
+      }
+      return value
+    })
+    const wrapper = render()
+    await flushPromises()
+    await button(wrapper, 'JSON 输入').trigger('click')
+    const json = () => dom().get<HTMLTextAreaElement>('textarea[aria-label="测试参数 JSON"]')
+    expect(JSON.parse(json().element.value)).toEqual({ customer: '默认客户' })
+    await json().setValue('{}')
+    await wrapper.setProps({ modelValue: false })
+    await wrapper.setProps({ modelValue: true })
+    await flushPromises()
+    expect(json().element.value).toBe('{}')
+    select(wrapper, '测试目标').vm.$emit('update:modelValue', 'pub:1')
+    await flushPromises()
+    select(wrapper, '测试目标').vm.$emit('update:modelValue', 'draft')
+    await flushPromises()
+    expect(json().element.value).toBe('{}')
+    await dom().get('textarea[aria-label="测试消息"]').setValue('核对缺省参数')
+    await button(wrapper, '创建并测试').trigger('click')
+    await flushPromises()
+    expect(mocks.create).toHaveBeenCalledOnce()
+    expect(mocks.create.mock.calls[0]![0].parameters).toEqual({})
+  })
+
   it.each(['字段', 'JSON'])(
     '关闭重开后选项读取失败仍保护%s参数草稿，而不使用加载暂态切换格式',
     async (mode) => {
