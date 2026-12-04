@@ -77,11 +77,54 @@ try {
     (response) => new URL(response.url()).pathname === '/api/v1/chat/history'
   )
   await page.goto(origin)
-  await initial
+  const initialResponse = await initial
 
   const input = page.getByRole('textbox', { name: '消息', exact: true })
   await expect(input).toBeEnabled()
-  if (f.toolClock) {
+  if (f.empty) {
+    const freshHeading = page.getByRole('heading', { name: '今天想完成什么？' })
+    await expect(freshHeading).toBeVisible()
+    assert.equal(initialResponse.status(), 200)
+    const openHistory = (await initialResponse.json()).data
+    assert.equal(openHistory.session_id, f.session)
+    assert.equal(openHistory.closed, false)
+    assert.deepEqual(openHistory.messages, [])
+
+    const closeResponse = await page.request.post(origin + '/api/v1/chat/sessions/close', {
+      headers: { Authorization: `Bearer ${f.adminToken}` },
+      data: { session_id: f.session, payload: { reason: '真实关闭空会话验收' } }
+    })
+    assert.equal(closeResponse.status(), 200)
+    const closed = (await closeResponse.json()).data
+    assert.equal(closed.status, 'closed')
+    const historyReady = page.waitForResponse(
+      (response) => new URL(response.url()).pathname === '/api/v1/chat/history'
+    )
+    await page.reload()
+    const historyResponse = await historyReady
+    assert.equal(historyResponse.status(), 200)
+    const closedHistory = (await historyResponse.json()).data
+    assert.equal(closedHistory.session_id, f.session)
+    assert.equal(closedHistory.closed, true)
+    assert.deepEqual(closedHistory.messages, [])
+    await expect(input).toBeDisabled()
+    await expect(page.getByLabel('选择文件')).toBeDisabled()
+    await expect(page.getByText(/会话已关闭/).first()).toBeVisible()
+    await page.screenshot({ path: join(f.evidence, 'empty-closed-restored.png'), fullPage: true })
+    await writeFile(
+      join(f.evidence, 'empty-history.json'),
+      JSON.stringify({ openHistory, closedHistory, closed, submissions: chats.length }, null, 2)
+    )
+    await expect(freshHeading).toHaveCount(0)
+    await expect(page.getByRole('button', { name: '先制定计划' })).toHaveCount(0)
+    await expect(page.getByRole('heading', { name: '这段会话没有消息' })).toBeVisible()
+    await page.getByRole('button', { name: '新建会话', exact: true }).click()
+    await expect(input).toBeEnabled()
+    await expect(freshHeading).toBeVisible()
+    assert.deepEqual(chats, [])
+    assert.deepEqual(errors, [])
+    await writeFile(join(f.evidence, 'receipt.json'), JSON.stringify({ sessionId: f.session }))
+  } else if (f.toolClock) {
     const reply = f.toolExpression ? '已读取工具结果。' : '已读取时钟结果。'
     await input.fill(f.toolExpression ? '请计算 1/0 并报告结果。' : '请查询当前时间并报告。')
     const accepted = page.waitForResponse(

@@ -1381,7 +1381,8 @@ const formTipId = useId()
             class="empty-state"
           >
             <div class="brand-mark">灵</div>
-            <template v-if="targetDirectoryState">
+            <h2 v-if="c.sessionClosed">这段会话没有消息</h2>
+            <template v-else-if="targetDirectoryState">
               <h2>
                 {{
                   targetDirectoryState === 'loading'

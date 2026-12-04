@@ -772,6 +772,7 @@ tasks.register<Test>("sessionDirectoryBrowserE2E") {
     filter {
         includeTestsMatching("*ChatRuntimeChannelE2ETest.standaloneBrowserFindsFirstUserMessageWithoutCallingModel")
         includeTestsMatching("*ChatRuntimeChannelE2ETest.standaloneBrowserRestoresClosedSessionAsReadOnly")
+        includeTestsMatching("*ChatRuntimeChannelE2ETest.standaloneBrowserRestoresEmptyClosedSession")
     }
     inputs.property("closedSession", providers.environmentVariable("E2E_CLOSED_SESSION").orElse("0"))
     inputs.property("unknownSteering", providers.environmentVariable("E2E_UNKNOWN_STEERING").orElse("0"))

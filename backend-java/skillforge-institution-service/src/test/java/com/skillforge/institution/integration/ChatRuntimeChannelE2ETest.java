@@ -814,9 +814,19 @@ class ChatRuntimeChannelE2ETest extends AbstractIntegrationTest {
     @Test
     @Tag("session-directory-browser")
     void standaloneBrowserRestoresClosedSessionAsReadOnly() throws Exception {
-        boolean unknownSteering = System.getenv("E2E_UNKNOWN_STEERING") != null;
-        boolean cursorRecovery = System.getenv("E2E_CURSOR_RECOVERY") != null;
-        boolean previewStream = System.getenv("E2E_PREVIEW_STREAM") != null;
+        verifyClosedSessionInBrowser(false);
+    }
+
+    @Test
+    @Tag("session-directory-browser")
+    void standaloneBrowserRestoresEmptyClosedSession() throws Exception {
+        verifyClosedSessionInBrowser(true);
+    }
+
+    private void verifyClosedSessionInBrowser(boolean empty) throws Exception {
+        boolean unknownSteering = !empty && System.getenv("E2E_UNKNOWN_STEERING") != null;
+        boolean cursorRecovery = !empty && System.getenv("E2E_CURSOR_RECOVERY") != null;
+        boolean previewStream = !empty && System.getenv("E2E_PREVIEW_STREAM") != null;
         if (unknownSteering || cursorRecovery || previewStream) provider.holdStreamCompletion();
         String channelToken = "closed-test-" + java.util.UUID.randomUUID();
         String clientRef = java.util.UUID.randomUUID().toString();
@@ -855,6 +865,7 @@ class ChatRuntimeChannelE2ETest extends AbstractIntegrationTest {
         fixture.put("clientRef", clientRef); fixture.put("channel", Long.toString(channel)); fixture.put("session", directorySession);
         fixture.put("agent", agentId); fixture.put("adminToken", accessToken); fixture.put("reply", "fixture-answer-" + runId);
         fixture.put("evidence", evidence.toString()); fixture.put("baseline", "baseline".equals(System.getenv("E2E_CLOSED_SESSION")));
+        fixture.put("empty", empty);
         fixture.put("unknownSteering", unknownSteering);
         fixture.put("cursorRecovery", System.getenv().getOrDefault("E2E_CURSOR_RECOVERY", ""));
         fixture.put("previewStream", System.getenv().getOrDefault("E2E_PREVIEW_STREAM", ""));
@@ -874,11 +885,17 @@ class ChatRuntimeChannelE2ETest extends AbstractIntegrationTest {
             assertEquals(0, process.exitValue(), "closed_browser_failed: " + evidence + "\n" + Files.readString(log));
         }
         var receipt = objectMapper.readTree(Files.readString(evidence.resolve("receipt.json")));
-        String actualRun = receipt.path("runId").asText();
         var runs = queryRows(jdbc, tenantId, "SELECT run_id,status,phase FROM agent_runtime_execution_runs WHERE tenant_id=? AND session_id=?", tenantId, directorySession);
-        assertEquals(1, runs.size()); assertEquals(actualRun, runs.getFirst().get("run_id"));
-        assertEquals("COMPLETED", runs.getFirst().get("status")); assertEquals("FINISHED", runs.getFirst().get("phase"));
-        assertTrue(unknownSteering ? provider.requestCount() >= 1 : provider.requestCount() == 1);
+        if (empty) {
+            assertTrue(runs.isEmpty());
+            assertEquals(0, provider.requestCount());
+        } else {
+            assertEquals(1, runs.size());
+            assertEquals(receipt.path("runId").asText(), runs.getFirst().get("run_id"));
+            assertEquals("COMPLETED", runs.getFirst().get("status"));
+            assertEquals("FINISHED", runs.getFirst().get("phase"));
+            assertTrue(unknownSteering ? provider.requestCount() >= 1 : provider.requestCount() == 1);
+        }
         Files.writeString(evidence.resolve("runtime-evidence.json"), objectMapper.writerWithDefaultPrettyPrinter().writeValueAsString(
                 Map.of("runs", runs, "providerCalls", provider.requestCount(), "sessionId", directorySession)));
     }
