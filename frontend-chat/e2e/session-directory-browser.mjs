@@ -66,23 +66,47 @@ try {
   assert.equal((await listResponse).status(), 200)
   await page.getByRole('button', { name: '打开会话导航' }).click()
   const history = page.getByRole('navigation', { name: '历史会话' })
-  await expect(history.getByRole('button', { name: /预约复查 目录验收问题/ })).toBeVisible()
+  const session = history.getByRole('button', { name: /预约复查 目录验收问题/ })
+  const current = history.locator('[aria-current="true"]')
+  await expect(session).toBeVisible()
+  await expect(current).toHaveCount(0)
   const search = page.getByRole('textbox', { name: '搜索会话' })
   await search.fill('复查')
   await expect(history.getByRole('button', { name: /预约复查 目录验收问题/ })).toBeVisible()
   await search.fill('不存在的关键词')
   await expect(history).toContainText('没有匹配的会话')
   await search.fill('')
-  await history.getByRole('button', { name: /预约复查 目录验收问题/ }).click()
+  await session.focus()
+  await session.press('Enter')
+  await expect(page.getByRole('region', { name: '会话消息' })).toContainText(
+    '预约复查 目录验收问题'
+  )
+  await expect(history).toBeHidden()
+  await page.getByRole('button', { name: '打开会话导航' }).click()
+  await expect(session).toBeVisible()
+  if (process.env.E2E_SESSION_CURRENT_SCREENSHOT)
+    await page.screenshot({
+      path: process.env.E2E_SESSION_CURRENT_SCREENSHOT,
+      animations: 'disabled'
+    })
+  await expect(current).toHaveCount(1)
+  await expect(session).toHaveAttribute('aria-current', 'true')
   const restored = page.waitForResponse(
     (response) =>
       new URL(response.url()).pathname === '/api/v1/chat/history' &&
       response.request().method() === 'GET'
   )
   await page.reload()
-  assert.equal((await restored).status(), 200)
+  const response = await restored
+  assert.equal(response.status(), 200)
+  assert.equal(new URL(response.url()).searchParams.get('session_id'), fixture.session)
   await page.getByRole('button', { name: '打开会话导航' }).click()
-  await expect(history.getByRole('button', { name: /预约复查 目录验收问题/ })).toBeVisible()
+  await expect(current).toHaveCount(1)
+  await expect(session).toHaveAttribute('aria-current', 'true')
+  await search.fill('不存在的关键词')
+  await expect(current).toHaveCount(0)
+  await search.fill('')
+  await expect(session).toHaveAttribute('aria-current', 'true')
   await expect(page.getByText('预约复查 目录验收问题').first()).toBeVisible()
   assert.deepEqual(chats, [])
   assert.deepEqual(errors, [])

@@ -57,7 +57,9 @@ try {
   assert.equal((await loaded).status(), 200)
   await page.getByRole('button', { name: '打开会话导航' }).click()
   const history = page.getByRole('navigation', { name: '历史会话' })
-  await history.getByRole('button', { name: /预约复查 目录验收问题/ }).click()
+  const firstSession = history.getByRole('button', { name: /预约复查 目录验收问题/ })
+  const nextSession = history.getByRole('button', { name: /新会话消息0/ })
+  await firstSession.click()
   const earlier = page.getByRole('button', { name: '加载更早消息' })
   await expect(earlier).toBeVisible()
   let release, received, finished
@@ -91,7 +93,10 @@ try {
     new URL(request.url()).searchParams.has('before_message_id')
   )
   await page.getByRole('button', { name: '打开会话导航' }).click()
-  await history.getByRole('button', { name: /新会话消息0/ }).click()
+  await expect(firstSession).toHaveAttribute('aria-current', 'true')
+  await expect(nextSession).not.toHaveAttribute('aria-current', 'true')
+  await nextSession.focus()
+  await nextSession.press('Enter')
   await cancelled
   const timeline = page.getByRole('region', { name: '会话消息' })
   await expect(page.getByText('新会话消息34', { exact: false })).toBeVisible()
@@ -104,6 +109,11 @@ try {
   await routeFinished
   await page.waitForTimeout(200)
   assert.equal(await timeline.evaluate((element) => element.scrollTop), before)
+  await expect(history).toBeHidden()
+  await page.getByRole('button', { name: '打开会话导航' }).click()
+  await expect(firstSession).not.toHaveAttribute('aria-current', 'true')
+  await expect(nextSession).toHaveAttribute('aria-current', 'true')
+  await expect(history.locator('[aria-current="true"]')).toHaveCount(1)
   assert.deepEqual(errors, [])
   process.stdout.write('PASS: delayed real history cannot move another session\n')
 } finally {

@@ -1150,6 +1150,7 @@ const formTipId = useId()
             :key="session.session_id"
             native-type="button"
             :class="{ selected: c.sessionId === session.session_id }"
+            :aria-current="c.sessionId === session.session_id ? 'true' : undefined"
             :disabled="historyNavigationLocked || commandBusy"
             @click="
               session.session_id !== c.sessionId &&
