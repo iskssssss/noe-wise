@@ -747,6 +747,7 @@ defineExpose({ focusField })
         data-node-field="timeoutSeconds"
         ><ElInput v-model="model.timeoutSeconds" inputmode="numeric" aria-label="等待超时秒数" />
         <p class="admin-field-help">
+          填写正整数，留空表示不设超时。
           {{
             model.type === 'async_task'
               ? '超时按回调失败处理，使用上面的失败策略终止或跳转。'

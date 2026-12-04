@@ -126,6 +126,7 @@ public class WorkflowParser {
             throw new ApiException(HttpStatus.UNPROCESSABLE_ENTITY,
                     "Workflow 运行定义不允许 layout 字段: " + map.get("id"));
         }
+        Number timeout = (Number) map.get("timeout_seconds");
         return new WorkflowNode(
                 id,
                 type,
@@ -143,7 +144,7 @@ public class WorkflowParser {
                 mapList(map, "actions", "Workflow node " + id),
                 optionalMap(map, "render"),
                 optionalString(map, "merge_message_id", "Workflow node " + id),
-                optionalInteger(map, "timeout_seconds", "Workflow node " + id),
+                timeout == null ? null : timeout.intValue(),
                 Map.of(), new WorkflowModels.ExternalNodeSpec(
                         optionalString(map, "requirement", "node " + id), optionalString(map, "query", "node " + id),
                         optionalMap(map, "budget"), optionalString(map, "agent_slot", "node " + id), optionalMap(map, "task")));
@@ -241,17 +242,6 @@ public class WorkflowParser {
             result.add(requiredMap(value, context + "." + field + " 项"));
         }
         return List.copyOf(result);
-    }
-
-    private static Integer optionalInteger(Map<String, Object> owner, String field, String context) {
-        Object value = owner.get(field);
-        if (value == null) {
-            return null;
-        }
-        if (!(value instanceof Number number)) {
-            throw invalid(context + "." + field + " 必须为数字");
-        }
-        return number.intValue();
     }
 
     private static ApiException invalid(String message) {

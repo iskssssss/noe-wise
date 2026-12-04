@@ -1,9 +1,13 @@
 package com.skillforge.core.workflow.execution;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.skillforge.core.shared.exception.ApiException;
+import com.skillforge.core.workflow.WorkflowDraftValidator;
+import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.Base64;
@@ -30,14 +34,14 @@ class WorkflowDefinitionContractTest {
                 Map.of("id", "approve", "label", "复核", "to", "end"),
                 Map.of("id", "review", "label", "", "to", "end"),
                 Map.of("label", "复核", "to", "end"))) {
-            var rejected = assertThrows(WorkflowDefinitionContract.NodeRouteRejected.class,
+            var rejected = assertThrows(WorkflowDefinitionContract.NodeFieldRejected.class,
                     () -> WorkflowDefinitionContract.validate(Map.of("nodes", List.of(
                             end, Map.of("id", "choose", "type", "menu", "actions", List.of(first, invalid))))));
             assertEquals("choose", rejected.nodeId());
             assertEquals(1, rejected.nodeIndex());
             assertTrue(rejected.getMessage().contains("选项 2"));
         }
-        assertThrows(WorkflowDefinitionContract.NodeRouteRejected.class,
+        assertThrows(WorkflowDefinitionContract.NodeFieldRejected.class,
                 () -> WorkflowDefinitionContract.validate(Map.of("nodes",
                         List.of(Map.of("id", "choose", "type", "menu", "actions", List.of()), end))));
     }
@@ -50,7 +54,7 @@ class WorkflowDefinitionContractTest {
                     Map.of("id", "model", "type", "llm", "on_error", policy), recovery)));
         }
         for (Object policy : List.of("", "goto:", "goto: ", "goto:removed", "goto:review ", "continue", true)) {
-            var rejected = assertThrows(WorkflowDefinitionContract.NodeRouteRejected.class,
+            var rejected = assertThrows(WorkflowDefinitionContract.NodeFieldRejected.class,
                     () -> WorkflowDefinitionContract.validate(Map.of("nodes", List.of(
                             recovery, Map.of("id", "model", "type", "llm", "on_error", policy)))));
             assertEquals("model", rejected.nodeId());
@@ -59,6 +63,33 @@ class WorkflowDefinitionContractTest {
         }
     }
 
+    @Test
+    void waitTimeoutsAreValidatedAtTheNodeBeforeRuntimeConversion() {
+        var parser = new WorkflowParser();
+        var validator = new WorkflowDraftValidator();
+        for (String type : List.of("human_input", "menu", "async_task")) {
+            var wait = new LinkedHashMap<String, Object>(Map.of("id", "wait", "type", type));
+            if (type.equals("menu")) {
+                wait.put("actions", List.of(Map.of("id", "ok", "label", "确认", "to", "end")));
+            }
+            var definition = Map.<String, Object>of("entry", "wait", "nodes",
+                    List.of(wait, Map.of("id", "end", "type", "end")),
+                    "edges", List.of(Map.of("from", "wait", "to", "end")));
+            assertNull(parser.parse("flow", definition).nodes().getFirst().timeoutSeconds());
+            for (Number value : List.of(1, new BigDecimal("120.0"), Integer.MAX_VALUE)) {
+                wait.put("timeout_seconds", value);
+                assertEquals(value.intValue(), parser.parse("flow", definition).nodes().getFirst().timeoutSeconds());
+            }
+            for (Object invalid : List.of(new BigDecimal("1.5"), 0, -1, 2147483648L, "120")) {
+                wait.put("timeout_seconds", invalid);
+                var problem = validator.validate(definition).stream()
+                        .filter(candidate -> "WF_NODE_TIMEOUT".equals(candidate.code())).findFirst().orElseThrow();
+                assertEquals("node:wait", problem.objectRef());
+                assertEquals("nodes[0].timeout_seconds", problem.fieldPath());
+                assertThrows(ApiException.class, () -> parser.parse("flow", definition));
+            }
+        }
+    }
 
     @Test
     void retainsOptionalInputSchemaForEachToolAlias() {

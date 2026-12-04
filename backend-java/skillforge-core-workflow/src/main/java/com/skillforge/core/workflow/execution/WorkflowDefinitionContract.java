@@ -142,12 +142,12 @@ public final class WorkflowDefinitionContract {
         }
     }
 
-    public static final class NodeRouteRejected extends IllegalArgumentException {
+    public static final class NodeFieldRejected extends IllegalArgumentException {
         private final String nodeId;
         private final int nodeIndex;
         private final String field;
 
-        NodeRouteRejected(String nodeId, int nodeIndex, String field, String message) {
+        NodeFieldRejected(String nodeId, int nodeIndex, String field, String message) {
             super(message);
             this.nodeId = nodeId;
             this.nodeIndex = nodeIndex;
@@ -191,8 +191,7 @@ public final class WorkflowDefinitionContract {
             if (type.equals("human_input") && node.containsKey("result_to")
                     && !isHumanResponseDestination(text(node, "result_to")))
                 throw new HumanResponseDestinationRejected();
-            if (type.equals("async_task") && node.containsKey("timeout_seconds")
-                    && positive(node,"timeout_seconds") > Integer.MAX_VALUE) throw invalid("async_task.timeout_seconds 超出范围");
+            if (node.containsKey("timeout_seconds")) validateTimeout(node, index);
             if (type.equals("agentic")) {
                 text(node, "agent_slot"); text(node, "result_to");
                 var task = object(node.get("task"), "agentic.task");
@@ -210,31 +209,43 @@ public final class WorkflowDefinitionContract {
         }
     }
 
+    private static void validateTimeout(Map<String, Object> node, int nodeIndex) {
+        if (node.get("timeout_seconds") instanceof Number) {
+            try {
+                if (positive(node, "timeout_seconds") <= Integer.MAX_VALUE) return;
+            } catch (IllegalArgumentException ignored) {
+                // 改用带节点位置的错误，便于 Builder 定位原输入。
+            }
+        }
+        throw new NodeFieldRejected(text(node, "id"), nodeIndex, "timeout_seconds",
+                "等待超时秒数必须为 1 至 2147483647 的整数");
+    }
+
     private static void validateMenuActions(Map<String, Object> node, int nodeIndex, Set<String> nodeIds) {
         String nodeId = text(node, "id");
         if (!(node.get("actions") instanceof List<?> actions) || actions.isEmpty()) {
-            throw new NodeRouteRejected(nodeId, nodeIndex, "actions", "菜单 " + nodeId + "：至少需要一个完整选项");
+            throw new NodeFieldRejected(nodeId, nodeIndex, "actions", "菜单 " + nodeId + "：至少需要一个完整选项");
         }
         Set<String> actionIds = new HashSet<>();
         for (int index = 0; index < actions.size(); index++) {
             String option = "菜单 " + nodeId + "：选项 " + (index + 1);
             if (!(actions.get(index) instanceof Map<?, ?> action)) {
-                throw new NodeRouteRejected(nodeId, nodeIndex, "actions", option + "必须为对象");
+                throw new NodeFieldRejected(nodeId, nodeIndex, "actions", option + "必须为对象");
             }
             if (!(action.get("id") instanceof String id) || id.isBlank()) {
-                throw new NodeRouteRejected(nodeId, nodeIndex, "actions", option + "缺少标识");
+                throw new NodeFieldRejected(nodeId, nodeIndex, "actions", option + "缺少标识");
             }
             if (!(action.get("label") instanceof String label) || label.isBlank()) {
-                throw new NodeRouteRejected(nodeId, nodeIndex, "actions", option + "缺少标题");
+                throw new NodeFieldRejected(nodeId, nodeIndex, "actions", option + "缺少标题");
             }
             if (!(action.get("to") instanceof String target) || target.isBlank()) {
-                throw new NodeRouteRejected(nodeId, nodeIndex, "actions", option + "缺少目标节点");
+                throw new NodeFieldRejected(nodeId, nodeIndex, "actions", option + "缺少目标节点");
             }
             if (!actionIds.add(id)) {
-                throw new NodeRouteRejected(nodeId, nodeIndex, "actions", option + "标识重复：" + id);
+                throw new NodeFieldRejected(nodeId, nodeIndex, "actions", option + "标识重复：" + id);
             }
             if (!nodeIds.contains(target)) {
-                throw new NodeRouteRejected(nodeId, nodeIndex, "actions", option + "的目标节点不存在：" + target);
+                throw new NodeFieldRejected(nodeId, nodeIndex, "actions", option + "的目标节点不存在：" + target);
             }
         }
     }
@@ -242,18 +253,18 @@ public final class WorkflowDefinitionContract {
     private static void validateFailureRoute(Map<String, Object> node, int nodeIndex, Set<String> nodeIds) {
         String nodeId = text(node, "id");
         if (!(node.get("on_error") instanceof String policy)) {
-            throw new NodeRouteRejected(nodeId, nodeIndex, "on_error", "失败策略必须是文本");
+            throw new NodeFieldRejected(nodeId, nodeIndex, "on_error", "失败策略必须是文本");
         }
         if (policy.equals("fail") || policy.equals("message")) return;
         if (!policy.startsWith("goto:")) {
-            throw new NodeRouteRejected(nodeId, nodeIndex, "on_error", "失败策略必须为 fail、message 或 goto:<节点标识>");
+            throw new NodeFieldRejected(nodeId, nodeIndex, "on_error", "失败策略必须为 fail、message 或 goto:<节点标识>");
         }
         String target = policy.substring(5);
         if (target.isBlank()) {
-            throw new NodeRouteRejected(nodeId, nodeIndex, "on_error", "请选择失败后跳转节点");
+            throw new NodeFieldRejected(nodeId, nodeIndex, "on_error", "请选择失败后跳转节点");
         }
         if (!nodeIds.contains(target)) {
-            throw new NodeRouteRejected(nodeId, nodeIndex, "on_error", "失败跳转目标不存在：" + target);
+            throw new NodeFieldRejected(nodeId, nodeIndex, "on_error", "失败跳转目标不存在：" + target);
         }
     }
 

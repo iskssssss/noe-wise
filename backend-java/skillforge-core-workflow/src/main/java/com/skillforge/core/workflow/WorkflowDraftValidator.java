@@ -44,8 +44,13 @@ public class WorkflowDraftValidator {
         }
         try {
             WorkflowDefinitionContract.validate(definition);
-        } catch (WorkflowDefinitionContract.NodeRouteRejected rejected) {
-            String code = "actions".equals(rejected.field()) ? "WF_MENU_ACTION" : "WF_NODE_ERROR_ROUTE";
+        } catch (WorkflowDefinitionContract.NodeFieldRejected rejected) {
+            String code = switch (rejected.field()) {
+                case "actions" -> "WF_MENU_ACTION";
+                case "on_error" -> "WF_NODE_ERROR_ROUTE";
+                case "timeout_seconds" -> "WF_NODE_TIMEOUT";
+                default -> throw rejected;
+            };
             problems.add(error(code, "node:" + rejected.nodeId(),
                     "nodes[" + rejected.nodeIndex() + "]." + rejected.field(), rejected.getMessage()));
         } catch (IllegalArgumentException rejected) {
