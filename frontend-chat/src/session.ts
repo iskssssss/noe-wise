@@ -1109,12 +1109,22 @@ export function useConversation() {
       }))
     }
     if (merge) {
+      // 最新页与已读历史接不上时，从服务端给出的新边界继续，避免旧游标跳过失联期间的消息。
+      const resetMessagePage =
+        normalized.has_more &&
+        !history.value.messages.some(
+          ({ message_id }) => message_id === normalized.next_before_message_id
+        )
       Object.assign(history.value, normalized, {
-        messages: mergeMessages(history.value.messages, normalized.messages),
+        messages: resetMessagePage
+          ? normalized.messages
+          : mergeMessages(history.value.messages, normalized.messages),
         processes: mergeProcesses(history.value.processes, normalized.processes),
         work_plans: mergeWorkPlans(history.value.work_plans ?? [], normalized.work_plans ?? []),
-        has_more: history.value.has_more,
-        next_before_message_id: history.value.next_before_message_id
+        has_more: resetMessagePage ? normalized.has_more : history.value.has_more,
+        next_before_message_id: resetMessagePage
+          ? normalized.next_before_message_id
+          : history.value.next_before_message_id
       })
     } else history.value = normalized
     reconcileInput(history.value)
@@ -1264,18 +1274,20 @@ export function useConversation() {
     if (loading.value || !history.value.has_more) return
     const api = client.value,
       id = sessionId.value,
-      version = selection
+      version = selection,
+      before = history.value.next_before_message_id
     if (!api || !id) return
     loading.value = true
     try {
       const older = await api.json<History>(
-        `/chat/history?${query({ session_id: id, limit: 30, before_message_id: history.value.next_before_message_id })}`,
+        `/chat/history?${query({ session_id: id, limit: 30, before_message_id: before })}`,
         'GET',
         undefined,
         sessionAbort.signal
       )
       if (version !== selection) return
       history.value.closed = Boolean(history.value.closed || older.closed)
+      if (before !== history.value.next_before_message_id) return
       history.value.messages = mergeMessages(history.value.messages, older.messages, true)
       history.value.processes = mergeProcesses(history.value.processes, older.processes ?? [])
       history.value.work_plans = mergeWorkPlans(
@@ -1286,7 +1298,7 @@ export function useConversation() {
       history.value.next_before_message_id = older.next_before_message_id
       history.value.history_retention = older.history_retention ?? history.value.history_retention
     } catch (cause) {
-      if (version === selection) fail(cause)
+      if (version === selection && before === history.value.next_before_message_id) fail(cause)
     } finally {
       if (version === selection) loading.value = false
     }

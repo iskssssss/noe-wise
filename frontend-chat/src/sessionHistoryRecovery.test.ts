@@ -8,14 +8,11 @@ const response = (data: unknown) =>
   new Response(JSON.stringify({ code: 'OK', message: '成功', data, trace_id: 'history-test' }), {
     headers: { 'content-type': 'application/json' }
   })
-const failure = (message: string, status = 500) =>
-  new Response(
-    JSON.stringify({ code: 'READ_FAILED', message, data: null, trace_id: 'history-test' }),
-    {
-      status,
-      headers: { 'content-type': 'application/json' }
-    }
-  )
+const failure = (message: string, status = 500, code = 'READ_FAILED') =>
+  new Response(JSON.stringify({ code, message, data: null, trace_id: 'history-test' }), {
+    status,
+    headers: { 'content-type': 'application/json' }
+  })
 function deferred<T>() {
   let resolve!: (value: T) => void
   const promise = new Promise<T>((done) => {
@@ -26,9 +23,10 @@ function deferred<T>() {
 let wrapper: VueWrapper
 let state: ReturnType<typeof useConversation>
 let list: () => Promise<Response>
-let history: (id: string) => Promise<Response>
+let history: (id: string, before: string | null) => Promise<Response>
 let chat: () => Promise<Response>
 let status: () => Promise<Response>
+let events: ((signal?: AbortSignal | null) => Promise<Response>) | undefined
 let calls: Array<{ path: string; method: string; search: string; signal?: AbortSignal | null }>
 beforeEach(() => {
   localStorage.clear()
@@ -37,6 +35,7 @@ beforeEach(() => {
   history = async (id) => response({ ...emptyHistory(), session_id: id })
   chat = async () => response({ status: 'completed', execution_id: 'run' })
   status = async () => response({ status: 'running' })
+  events = undefined
   vi.stubGlobal(
     'fetch',
     vi.fn(async (input: URL, init: RequestInit = {}) => {
@@ -53,7 +52,11 @@ beforeEach(() => {
       if (path.endsWith('/chat/teams')) return response([])
       if (path.endsWith('/chat/sessions'))
         return init.method === 'POST' ? response({ session_id: 'created' }) : list()
-      if (path.endsWith('/chat/history')) return history(url.searchParams.get('session_id')!)
+      if (path.endsWith('/chat/history'))
+        return history(
+          url.searchParams.get('session_id')!,
+          url.searchParams.get('before_message_id')
+        )
       if (path.endsWith('/chat')) return chat()
       if (path.endsWith('/chat/runs/status')) return status()
       if (path.endsWith('/chat/sessions/deliverables')) return response([])
@@ -68,13 +71,16 @@ beforeEach(() => {
           references: { max_items: 64, max_file_selectors: 20 }
         })
       if (path.endsWith('/chat/events'))
-        return new Response(
-          new ReadableStream({
-            start(controller) {
-              init.signal?.addEventListener('abort', () => controller.close(), { once: true })
-            }
-          }),
-          { headers: { 'content-type': 'text/event-stream' } }
+        return (
+          events?.(init.signal) ??
+          new Response(
+            new ReadableStream({
+              start(controller) {
+                init.signal?.addEventListener('abort', () => controller.close(), { once: true })
+              }
+            }),
+            { headers: { 'content-type': 'text/event-stream' } }
+          )
         )
       throw new Error(`Unexpected request: ${path}`)
     })
@@ -94,6 +100,83 @@ afterEach(() => {
 })
 const connect = () =>
   state.connect('http://localhost:8000', { mode: 'token', token: 'history-test-token' }, '访客')
+
+describe('重连后的会话历史分页', () => {
+  it.each([29, 30, 31])('重连后可以找回离线期间的每条消息（新增 %i 条）', async (added) => {
+    await connect()
+    const messages = Array.from({ length: 5 + added }, (_, index) => ({
+      message_id: `message-${index}`,
+      role: 'user',
+      content: `订单留言 ${index + 1}`
+    }))
+    let available = 5
+    history = async (id, before) => {
+      const end = before
+        ? messages.findIndex((message) => message.message_id === before)
+        : available
+      const start = Math.max(0, end - 30)
+      return response({
+        ...emptyHistory(),
+        session_id: id,
+        messages: messages.slice(start, end),
+        has_more: start > 0,
+        next_before_message_id: start > 0 ? messages[start]!.message_id : undefined
+      })
+    }
+    await state.openSession('existing')
+    expect(state.history.value.has_more).toBe(false)
+    available = messages.length
+    await state.reconnect()
+    if (added === 29) {
+      expect(state.history.value.has_more).toBe(false)
+    } else {
+      expect(state.history.value.has_more).toBe(true)
+      expect(state.history.value.messages.map(({ message_id }) => message_id)).toEqual(
+        messages.slice(-30).map(({ message_id }) => message_id)
+      )
+      await state.loadEarlier()
+    }
+    expect(state.history.value.messages.map(({ message_id }) => message_id)).toEqual(
+      messages.map(({ message_id }) => message_id)
+    )
+    expect(state.history.value.has_more).toBe(false)
+  })
+
+  it('事件游标过期重建历史时，旧分页响应不能夺回分页边界', async () => {
+    await connect()
+    const expired = deferred<Response>()
+    events = () => {
+      events = undefined
+      return expired.promise
+    }
+    const stalePage = deferred<Response>()
+    let latest = false
+    const page = (messageId: string, hasMore: boolean, closed = false) =>
+      response({
+        ...emptyHistory(),
+        session_id: 'existing',
+        closed,
+        messages: [{ message_id: messageId, role: 'user', content: messageId }],
+        has_more: hasMore,
+        next_before_message_id: hasMore ? messageId : undefined
+      })
+    history = async (_, before) =>
+      before === 'old' ? stalePage.promise : page(latest ? 'latest' : 'old', true)
+    await state.openSession('existing')
+    const loading = state.loadEarlier()
+    latest = true
+    expired.resolve(failure('游标已过期', 409, 'EVENT_CURSOR_EXPIRED'))
+    await vi.waitFor(() =>
+      expect(state.history.value.messages.map(({ message_id }) => message_id)).toEqual(['latest'])
+    )
+    stalePage.resolve(page('older', false, true))
+    await loading
+    expect(state.history.value.messages.map(({ message_id }) => message_id)).toEqual(['latest'])
+    expect(state.history.value.next_before_message_id).toBe('latest')
+    expect(state.history.value.has_more).toBe(true)
+    expect(state.sessionClosed.value).toBe(true)
+  })
+})
 
 describe('关闭会话只读恢复', () => {
   it('历史关闭状态锁定写入，保留导航与新会话入口', async () => {
