@@ -2,6 +2,7 @@ package com.skillforge.core.workflow;
 
 import com.skillforge.core.workflow.dto.response.WorkflowValidationProblem;
 import com.skillforge.core.workflow.execution.WorkflowCondition;
+import com.skillforge.core.workflow.execution.WorkflowDefinitionContract;
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -37,12 +38,15 @@ public class WorkflowDraftValidator {
         }
         validateCapabilityGovernance(definition, problems);
         try {
-            com.skillforge.core.workflow.execution.WorkflowDefinitionContract.requireExecutable(definition);
+            WorkflowDefinitionContract.requireExecutable(definition);
         } catch (IllegalArgumentException rejected) {
             problems.add(error("WF_NODE_UNAVAILABLE", "workflow", "nodes", rejected.getMessage()));
         }
         try {
-            com.skillforge.core.workflow.execution.WorkflowDefinitionContract.validate(definition);
+            WorkflowDefinitionContract.validate(definition);
+        } catch (WorkflowDefinitionContract.MenuActionsRejected rejected) {
+            problems.add(error("WF_MENU_ACTION", "node:" + rejected.nodeId(),
+                    "nodes[" + rejected.nodeIndex() + "].actions", rejected.getMessage()));
         } catch (IllegalArgumentException rejected) {
             problems.add(error("WF_CAPABILITY_BINDING_CONTRACT", "workflow", "meta.capability_requirements", rejected.getMessage()));
         }

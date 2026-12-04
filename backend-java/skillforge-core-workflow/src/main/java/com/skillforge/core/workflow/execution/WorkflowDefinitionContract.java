@@ -3,6 +3,7 @@ package com.skillforge.core.workflow.execution;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.Base64;
+import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -141,6 +142,20 @@ public final class WorkflowDefinitionContract {
         }
     }
 
+    public static final class MenuActionsRejected extends IllegalArgumentException {
+        private final String nodeId;
+        private final int nodeIndex;
+
+        MenuActionsRejected(String nodeId, int nodeIndex, String message) {
+            super("菜单 " + nodeId + "：" + message);
+            this.nodeId = nodeId;
+            this.nodeIndex = nodeIndex;
+        }
+
+        public String nodeId() { return nodeId; }
+        public int nodeIndex() { return nodeIndex; }
+    }
+
     static boolean isHumanResponseDestination(String target) {
         return target != null && target.matches("(?:state|extracted)(?:\\.[A-Za-z][A-Za-z0-9_]*)?");
     }
@@ -150,9 +165,15 @@ public final class WorkflowDefinitionContract {
         var requirements = requirements(definition);
         var tools = tools(definition);
         var resources = resources(definition);
-        for (Object raw : list(definition.getOrDefault("nodes", List.of()), "nodes")) {
-            var node = object(raw, "node");
+        var nodes = list(definition.getOrDefault("nodes", List.of()), "nodes");
+        Set<String> nodeIds = new HashSet<>();
+        for (Object raw : nodes) {
+            if (raw instanceof Map<?, ?> node && node.get("id") instanceof String id) nodeIds.add(id);
+        }
+        for (int index = 0; index < nodes.size(); index++) {
+            var node = object(nodes.get(index), "node");
             String type = text(node, "type");
+            if (type.equals("menu")) validateMenuActions(node, index, nodeIds);
             if (type.equals("tool") && !tools.containsKey(text(node, "tool"))) throw invalid("tool 节点引用未声明工具");
             if (type.equals("knowledge_query")) {
                 var requirement = requirements.get(text(node, "requirement"));
@@ -181,6 +202,35 @@ public final class WorkflowDefinitionContract {
             }
             if (type.equals("script")) {
                 validateScriptNode(node, resources);
+            }
+        }
+    }
+
+    private static void validateMenuActions(Map<String, Object> node, int nodeIndex, Set<String> nodeIds) {
+        String nodeId = text(node, "id");
+        if (!(node.get("actions") instanceof List<?> actions) || actions.isEmpty()) {
+            throw new MenuActionsRejected(nodeId, nodeIndex, "至少需要一个完整选项");
+        }
+        Set<String> actionIds = new HashSet<>();
+        for (int index = 0; index < actions.size(); index++) {
+            String option = "选项 " + (index + 1);
+            if (!(actions.get(index) instanceof Map<?, ?> action)) {
+                throw new MenuActionsRejected(nodeId, nodeIndex, option + "必须为对象");
+            }
+            if (!(action.get("id") instanceof String id) || id.isBlank()) {
+                throw new MenuActionsRejected(nodeId, nodeIndex, option + "缺少标识");
+            }
+            if (!(action.get("label") instanceof String label) || label.isBlank()) {
+                throw new MenuActionsRejected(nodeId, nodeIndex, option + "缺少标题");
+            }
+            if (!(action.get("to") instanceof String target) || target.isBlank()) {
+                throw new MenuActionsRejected(nodeId, nodeIndex, option + "缺少目标节点");
+            }
+            if (!actionIds.add(id)) {
+                throw new MenuActionsRejected(nodeId, nodeIndex, option + "标识重复：" + id);
+            }
+            if (!nodeIds.contains(target)) {
+                throw new MenuActionsRejected(nodeId, nodeIndex, option + "的目标节点不存在：" + target);
             }
         }
     }

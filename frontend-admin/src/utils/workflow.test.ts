@@ -1275,6 +1275,23 @@ describe('validateWorkflow 新规则（menu / on_error）', () => {
     expect(validateWorkflow(nodes, []).some((e) => e.includes('至少需要一个完整行动点'))).toBe(true)
   })
 
+  it('一个完整选项不会掩盖其他选项缺少的跳转目标', () => {
+    const menu = node({
+      id: 'm',
+      type: 'menu',
+      menuActions: [
+        { id: 'approve', label: '直接确认', to: 'e' },
+        { id: '', label: '', to: '' },
+        { id: 'review', label: '进一步复核', to: ' ' }
+      ]
+    })
+    const nodes = [node({ id: 's', type: 'start' }), menu, node({ id: 'e', type: 'end' })]
+    const edges = [{ id: 'sm', source: 's', target: 'm' }]
+    expect(validateWorkflow(nodes, edges)).toEqual([expect.stringContaining('选项 3 缺少目标节点')])
+    menu.menuActions[2]!.to = 'e'
+    expect(validateWorkflow(nodes, edges)).toEqual([])
+  })
+
   it('tool on_error goto 目标不存在被检出', () => {
     const nodes = [node({ id: 't', type: 'tool', tool: 'x', onError: 'goto:missing' })]
     expect(validateWorkflow(nodes, []).some((e) => e.includes("跳转目标 'missing' 不存在"))).toBe(

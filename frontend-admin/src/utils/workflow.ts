@@ -1558,10 +1558,28 @@ export function nodeFieldIssues(
       break
     }
     case 'menu': {
-      const actions = node.menuActions.filter((a) => a.id && a.label && a.to)
-      if (actions.length === 0) push('actions', WORKFLOW_VALIDATION_TEXT.missingCompleteAction)
+      let configured = false
       const seen = new Set<string>()
-      for (const a of actions) {
+      for (const [index, a] of node.menuActions.entries()) {
+        if (!a.id?.trim() && !a.label?.trim() && !a.to?.trim()) continue
+        configured = true
+        const missing = !a.id?.trim()
+          ? WORKFLOW_VALIDATION_TEXT.menuActionId
+          : !a.label?.trim()
+            ? WORKFLOW_VALIDATION_TEXT.menuActionLabel
+            : !a.to?.trim()
+              ? WORKFLOW_VALIDATION_TEXT.menuActionTarget
+              : ''
+        if (missing) {
+          push(
+            'actions',
+            formatAdminMessage(WORKFLOW_VALIDATION_TEXT.incompleteMenuAction, {
+              option: index + 1,
+              field: missing
+            })
+          )
+          continue
+        }
         if (seen.has(a.id)) {
           push(
             'actions',
@@ -1579,6 +1597,7 @@ export function nodeFieldIssues(
           )
         }
       }
+      if (!configured) push('actions', WORKFLOW_VALIDATION_TEXT.missingCompleteAction)
       break
     }
   }

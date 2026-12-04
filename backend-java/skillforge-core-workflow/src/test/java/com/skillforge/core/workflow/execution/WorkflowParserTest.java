@@ -96,7 +96,8 @@ class WorkflowParserTest {
         node.put("workflow", "child");
         node.put("extract", List.of("answer"));
         node.put("on_error", "message");
-        node.put("actions", List.of(Map.of("id", "ok", "to", "end")));
+        Map<String, Object> action = Map.of("id", "ok", "label", "确认", "to", "end");
+        node.put("actions", List.of(action));
         node.put("render", Map.of("format", "markdown"));
         node.put("merge_message_id", "m-1");
         node.put("timeout_seconds", 30);
@@ -107,7 +108,7 @@ class WorkflowParserTest {
         numericEdge.put("transfer_context", Map.of("q", "state.q"));
         Map<String, Object> root = Map.of(
                 "entry", "menu",
-                "nodes", List.of(node),
+                "nodes", List.of(node, Map.of("id", "end", "type", "end")),
                 "edges", List.of(numericEdge));
 
         WorkflowModels.Workflow workflow = new WorkflowParser().parse("flow-1", root);
@@ -115,7 +116,7 @@ class WorkflowParserTest {
         assertThat(workflow.key()).isEqualTo("flow-1");
         assertThat(workflow.entry()).isEqualTo("menu");
         WorkflowNode parsed = workflow.nodes().get(0);
-        assertThat(parsed.actions()).containsExactly(Map.of("id", "ok", "to", "end"));
+        assertThat(parsed.actions()).containsExactly(action);
         assertThat(parsed.timeoutSeconds()).isEqualTo(30);
         assertThat(workflow.edges()).extracting("priority").containsExactly(3);
     }

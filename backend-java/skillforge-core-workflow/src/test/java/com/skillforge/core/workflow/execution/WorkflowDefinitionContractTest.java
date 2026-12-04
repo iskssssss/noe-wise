@@ -2,6 +2,7 @@ package com.skillforge.core.workflow.execution;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -15,6 +16,32 @@ import org.junit.jupiter.api.Test;
 
 /** Workflow 脚本只能引用 DefinitionVersion 内经过摘要核验的静态资源。 */
 class WorkflowDefinitionContractTest {
+    @Test
+    void validatesEveryMenuOptionBeforeAdmission() {
+        var first = Map.of("id", "approve", "label", "直接确认", "to", "end");
+        var valid = Map.of("id", "review", "label", "复核", "to", "end");
+        var end = Map.of("id", "end", "type", "end");
+        WorkflowDefinitionContract.validate(Map.of("nodes", List.of(
+                Map.of("id", "choose", "type", "menu", "actions", List.of(first, valid)), end)));
+
+        for (var invalid : List.of(
+                Map.of("id", "review", "label", "复核", "to", " "),
+                Map.of("id", "review", "label", "复核", "to", "removed"),
+                Map.of("id", "approve", "label", "复核", "to", "end"),
+                Map.of("id", "review", "label", "", "to", "end"),
+                Map.of("label", "复核", "to", "end"))) {
+            var rejected = assertThrows(WorkflowDefinitionContract.MenuActionsRejected.class,
+                    () -> WorkflowDefinitionContract.validate(Map.of("nodes", List.of(
+                            end, Map.of("id", "choose", "type", "menu", "actions", List.of(first, invalid))))));
+            assertEquals("choose", rejected.nodeId());
+            assertEquals(1, rejected.nodeIndex());
+            assertTrue(rejected.getMessage().contains("选项 2"));
+        }
+        assertThrows(WorkflowDefinitionContract.MenuActionsRejected.class,
+                () -> WorkflowDefinitionContract.validate(Map.of("nodes",
+                        List.of(Map.of("id", "choose", "type", "menu", "actions", List.of()), end))));
+    }
+
 
     @Test
     void retainsOptionalInputSchemaForEachToolAlias() {
