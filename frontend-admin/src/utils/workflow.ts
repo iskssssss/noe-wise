@@ -1943,13 +1943,14 @@ export function workflowProblems(
         message: '此连接的起点、终点、条件和优先级均重复，请删除重复连接或调整配置'
       })
     signatures.add(signature)
-    if (!Number.isSafeInteger(edge.priority ?? 0))
+    const priority = edge.priority ?? 0
+    if (!Number.isInteger(priority) || priority < -2147483648 || priority > 2147483647)
       problems.push({
         code: 'EDGE_PRIORITY',
         severity: 'error',
         objectRef: `edge:${edge.id}`,
         fieldPath: 'priority',
-        message: '连接优先级无效，请填写 0、1、2 等整数'
+        message: '连接优先级必须为 -2147483648 至 2147483647 的整数'
       })
     if (
       !nodes.some((node) => node.id === edge.source) ||

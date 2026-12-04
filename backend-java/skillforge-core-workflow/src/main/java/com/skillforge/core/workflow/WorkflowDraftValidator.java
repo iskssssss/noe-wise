@@ -106,6 +106,11 @@ public class WorkflowDraftValidator {
             String from = value(edge.get("from"));
             String to = value(edge.get("to"));
             String ref = "edge:" + from + "->" + to;
+            try { WorkflowDefinitionContract.edgePriority(edge.get("priority")); }
+            catch (IllegalArgumentException rejected) {
+                problems.add(error("WF_EDGE_PRIORITY", ref, "edges[" + index + "].priority",
+                        rejected.getMessage()));
+            }
             Object condition = edge.get("condition");
             if (condition != null && !(condition instanceof String)) {
                 problems.add(error("WF_CONDITION_SYNTAX", ref, "edges[" + index + "].condition",

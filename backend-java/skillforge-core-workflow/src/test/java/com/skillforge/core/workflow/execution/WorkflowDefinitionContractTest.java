@@ -64,6 +64,29 @@ class WorkflowDefinitionContractTest {
     }
 
     @Test
+    void edgePriorityKeepsItsExactSignedIntegerAndReportsInvalidField() {
+        var edge = new LinkedHashMap<String, Object>(Map.of("from", "start", "to", "end"));
+        var definition = Map.<String, Object>of("entry", "start", "nodes",
+                List.of(Map.of("id", "start", "type", "start"), Map.of("id", "end", "type", "end")),
+                "edges", List.of(edge));
+        var parser = new WorkflowParser();
+        var validator = new WorkflowDraftValidator();
+        assertEquals(0, parser.parse("flow", definition).edges().getFirst().priority());
+        for (Number priority : List.of(Integer.MIN_VALUE, new BigDecimal("0.0"), Integer.MAX_VALUE)) {
+            edge.put("priority", priority);
+            assertEquals(priority.intValue(), parser.parse("flow", definition).edges().getFirst().priority());
+        }
+        for (Object invalid : List.of(-2147483649L, 2147483648L, new BigDecimal("1.5"), "1")) {
+            edge.put("priority", invalid);
+            var problem = validator.validate(definition).stream()
+                    .filter(candidate -> "WF_EDGE_PRIORITY".equals(candidate.code())).findFirst().orElseThrow();
+            assertEquals("edge:start->end", problem.objectRef());
+            assertEquals("edges[0].priority", problem.fieldPath());
+            assertThrows(ApiException.class, () -> parser.parse("flow", definition));
+        }
+    }
+
+    @Test
     void waitTimeoutsAreValidatedAtTheNodeBeforeRuntimeConversion() {
         var parser = new WorkflowParser();
         var validator = new WorkflowDraftValidator();

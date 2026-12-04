@@ -79,6 +79,8 @@ public class WorkflowInstallationValidator {
         WorkflowDefinitionContract.validate(definition);
         for (var raw : WorkflowDefinitionContract.list(definition.getOrDefault("edges", List.of()), "edges")) {
             var edge = WorkflowDefinitionContract.object(raw, "edge");
+            try { WorkflowDefinitionContract.edgePriority(edge.get("priority")); }
+            catch (IllegalArgumentException rejected) { throw invalid(rejected.getMessage()); }
             Object condition = edge.get("condition");
             if (condition != null && !(condition instanceof String)) throw invalid("条件表达式必须是文本");
             try { WorkflowCondition.compile((String) condition); }

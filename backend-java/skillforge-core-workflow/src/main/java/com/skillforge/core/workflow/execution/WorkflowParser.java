@@ -159,21 +159,17 @@ public class WorkflowParser {
     private WorkflowEdge toEdge(Map<String, Object> map) {
         String from = requiredString(map, "from", "Workflow edge");
         String to = requiredString(map, "to", "Workflow edge " + from);
-        Object rawPriority = map.get("priority");
-        if (rawPriority != null && !(rawPriority instanceof Number)) {
-            throw new ApiException(HttpStatus.UNPROCESSABLE_ENTITY,
-                    "Workflow edge.priority 必须为数字");
-        }
-        int priority = rawPriority instanceof Number number ? number.intValue() : 0;
         try {
             return new WorkflowEdge(
                 from,
                 to,
                 optionalString(map, "condition", "Workflow edge " + from + " -> " + to),
-                priority,
+                WorkflowDefinitionContract.edgePriority(map.get("priority")),
                 optionalMap(map, "transfer_context"));
         } catch (WorkflowCondition.SyntaxException rejected) {
             throw invalid("连线 " + from + " -> " + to + "：" + rejected.getMessage());
+        } catch (IllegalArgumentException rejected) {
+            throw invalid(rejected.getMessage());
         }
     }
 

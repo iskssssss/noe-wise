@@ -1,5 +1,6 @@
 package com.skillforge.core.workflow.execution;
 
+import java.math.BigDecimal;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.Base64;
@@ -161,6 +162,19 @@ public final class WorkflowDefinitionContract {
 
     static boolean isHumanResponseDestination(String target) {
         return target != null && target.matches("(?:state|extracted)(?:\\.[A-Za-z][A-Za-z0-9_]*)?");
+    }
+
+    /** 连接优先级使用执行模型的有符号整数范围，缺省为 0。 */
+    public static int edgePriority(Object value) {
+        if (value == null) return 0;
+        if (value instanceof Number number) {
+            try {
+                return new BigDecimal(number.toString()).intValueExact();
+            } catch (ArithmeticException | NumberFormatException ignored) {
+                // 小数及越界值都使用同一字段错误。
+            }
+        }
+        throw invalid("连接优先级必须为 -2147483648 至 2147483647 的整数");
     }
 
     /** 节点字段与槽引用在发布和运行时同时校验，导入不能成为旁路。 */
