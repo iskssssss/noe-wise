@@ -88,6 +88,11 @@ const allFiles = computed(() =>
       }))
     )
 )
+watch(allFiles, (files) => {
+  if (baseFile.value && !files.some((file) => file.key === baseFile.value)) baseFile.value = ''
+  if (targetFile.value && !files.some((file) => file.key === targetFile.value))
+    targetFile.value = ''
+})
 let request = new AbortController(),
   generation = 0,
   disposed = false
@@ -263,7 +268,10 @@ function keydown(event: KeyboardEvent) {
   }
 }
 
-async function operation(action: (signal: AbortSignal, current: () => boolean) => Promise<void>) {
+async function operation(
+  action: (signal: AbortSignal, current: () => boolean) => Promise<void>,
+  stillApplies = () => true
+) {
   if (busy.value) return
   const token = generation,
     session = props.session,
@@ -278,9 +286,9 @@ async function operation(action: (signal: AbortSignal, current: () => boolean) =
   busy.value = true
   clearOperationFeedback()
   try {
-    await action(request.signal, current)
+    await action(request.signal, () => current() && stillApplies())
   } catch (cause) {
-    if (current())
+    if (current() && stillApplies())
       operationError.value =
         cause instanceof Error ? cause.message : '未能读取所选文件，请重新打开文件，或下载后查看。'
   } finally {
@@ -404,22 +412,26 @@ function referenceFile(file: Deliverable['files'][number]) {
 }
 
 async function compare() {
-  await operation(async (signal, current) => {
-    const base = allFiles.value.find((file) => file.key === baseFile.value),
-      target = allFiles.value.find((file) => file.key === targetFile.value)
-    if (!base || !target || baseFile.value === targetFile.value)
-      throw new Error('请选择两个不同的文件。')
-    const result = await props.client.json<NonNullable<typeof differences.value>>(
-      '/chat/artifacts/diff',
-      'POST',
-      {
-        base: { artifact_id: base.artifact_id, path: base.path },
-        target: { artifact_id: target.artifact_id, path: target.path }
-      },
-      signal
-    )
-    if (current()) differences.value = result
-  })
+  const baseKey = baseFile.value,
+    targetKey = targetFile.value
+  await operation(
+    async (signal, current) => {
+      const base = allFiles.value.find((file) => file.key === baseKey),
+        target = allFiles.value.find((file) => file.key === targetKey)
+      if (!base || !target || baseKey === targetKey) throw new Error('请选择两个不同的文件。')
+      const result = await props.client.json<NonNullable<typeof differences.value>>(
+        '/chat/artifacts/diff',
+        'POST',
+        {
+          base: { artifact_id: base.artifact_id, path: base.path },
+          target: { artifact_id: target.artifact_id, path: target.path }
+        },
+        signal
+      )
+      if (current()) differences.value = result
+    },
+    () => baseFile.value === baseKey && targetFile.value === targetKey
+  )
 }
 
 onBeforeUnmount(() => {

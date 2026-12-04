@@ -302,6 +302,41 @@ describe('成果文件差异与所选版本归属', () => {
       wrapper.unmount()
     }
   })
+
+  it.each([false, true])('刷新移除目标文件后清除比较结果，在途=%s', async (pending) => {
+    let complete!: (value: unknown) => void
+    const comparison = new Promise((resolve) => {
+      complete = resolve
+    })
+    const { wrapper, select } = mountComparison(() => comparison)
+    try {
+      await flushPromises()
+      select('基础文件').vm.$emit('update:modelValue', 'a:file-a')
+      select('目标文件').vm.$emit('update:modelValue', 'b:file-b')
+      await flushPromises()
+      const form = wrapper.get('.artifact-compare form')
+      await form.trigger('submit')
+      const diffResult = {
+        status: 'comparable',
+        changes: [{ type: 'added', text: '仅属于已移除版本的内容' }]
+      }
+      if (!pending) {
+        complete(diffResult)
+        await flushPromises()
+        expect(form.get('button[type="submit"]').attributes('disabled')).toBeUndefined()
+        expect(wrapper.text()).toContain('仅属于已移除版本的内容')
+      }
+      await wrapper.setProps({ artifacts: [result('a', 'root'), result('c', 'root')] })
+      if (pending) complete(diffResult)
+      await flushPromises()
+      expect(select('目标文件').props('modelValue')).toBe('')
+      expect(select('基础文件').props('modelValue')).toBe('a:file-a')
+      expect(form.get('button[type="submit"]').attributes('disabled')).toBeDefined()
+      expect(wrapper.text()).not.toContain('仅属于已移除版本的内容')
+    } finally {
+      wrapper.unmount()
+    }
+  })
 })
 
 describe('网页成果全屏预览', () => {
