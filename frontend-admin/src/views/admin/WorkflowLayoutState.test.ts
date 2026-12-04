@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
-import { ElButton, ElSelect, ElFormItem, ElInput } from 'element-plus'
+import { ElButton, ElSelect, ElFormItem, ElInput, type UploadFile } from 'element-plus'
 import { HttpClientError } from '@skillforge/shared/utils/http'
 import { createPermissionDirective } from '@skillforge/shared/directives/permission'
 import { reactive, ref } from 'vue'
@@ -253,6 +253,29 @@ afterEach(() => {
   document.body.innerHTML = ''
 })
 describe('工作流布局保存与恢复', () => {
+  it.each([
+    '"display_name":"第一项","display_\\u006eame":"第二项"',
+    '"display_name":"有损导入","limits":{"minimum":999.9999999999999999}'
+  ])('有损定义不会覆盖未保存的草稿：%s', async (properties) => {
+    wrapper = mount(WorkflowDetailPage, { attachTo: document.body })
+    await flushPromises()
+    const editor = wrapper.vm as unknown as {
+      meta: { displayName: string }
+      importDefinition: (file: Pick<UploadFile, 'raw'>) => Promise<void>
+    }
+    editor.meta.displayName = '当前未保存的名称'
+    await flushPromises()
+    const definition = JSON.stringify(value.definition)
+    const malformed = definition.replace('"meta":{', `"meta":{${properties},`)
+    await editor.importDefinition({
+      raw: { text: async () => malformed } as NonNullable<UploadFile['raw']>
+    })
+    expect(editor.meta.displayName).toBe('当前未保存的名称')
+    expect(mocks.save).not.toHaveBeenCalled()
+    expect(mocks.snapshotSave).not.toHaveBeenCalled()
+    expect(wrapper.findComponent({ name: 'WorkflowTestPanel' }).props('dirty')).toBe(true)
+  })
+
   it('测试面板读取最新草稿复用未保存确认，取消保留修改，确认后只读新修订', async () => {
     wrapper = mount(WorkflowDetailPage, { attachTo: document.body })
     await flushPromises()

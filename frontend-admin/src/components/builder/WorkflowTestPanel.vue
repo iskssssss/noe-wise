@@ -3,7 +3,6 @@ import FeedbackNotice from '@skillforge/shared/feedback/FeedbackNotice.vue'
 import { vDescribedBy } from '@skillforge/shared/directives/describedBy'
 import { message } from '@skillforge/shared/feedback'
 import { computed, nextTick, onBeforeUnmount, reactive, ref, useId, watch } from 'vue'
-import { visit } from 'jsonc-parser'
 import type { FormInstance } from 'element-plus'
 import { guardFormEnter, useUnsavedChanges } from '@skillforge/shared/admin'
 import { HttpClientError } from '@skillforge/shared/utils/http'
@@ -11,7 +10,8 @@ import CodeEditor from '@skillforge/shared/components/CodeEditor.vue'
 import { formatJsonText } from '@skillforge/shared/components/jsonFormatting'
 import MarkdownContent from '@skillforge/shared/components/MarkdownContent.vue'
 import ToolInputForm from '../ToolInputForm.vue'
-import { losesNumericPrecision, parseTestNumber } from '../../utils/testNumbers'
+import { assertJsonValueIntegrity } from '../../utils/jsonValueIntegrity'
+import { parseTestNumber } from '../../utils/testNumbers'
 import {
   api,
   authSessionKey,
@@ -552,25 +552,9 @@ function objectInput(text: string): Record<string, unknown> {
   }
   if (!value || typeof value !== 'object' || Array.isArray(value))
     throw Error('测试参数必须为 JSON 对象')
-  const objects: Set<string>[] = []
-  visit(text, {
-    onObjectBegin() {
-      objects.push(new Set())
-    },
-    onObjectEnd() {
-      objects.pop()
-    },
-    onObjectProperty(key) {
-      const keys = objects.at(-1)!
-      if (keys.has(key)) throw Error('同一 JSON 对象中存在重复参数名，请保留一个值')
-      keys.add(key)
-    },
-    onLiteralValue(number: unknown, offset, length) {
-      if (typeof number !== 'number') return
-      const literal = text.slice(offset, offset + length)
-      if (losesNumericPrecision(literal, number))
-        throw Error('测试参数包含无法精确提交的数值，请检查数值范围')
-    }
+  assertJsonValueIntegrity(text, {
+    duplicateKey: '同一 JSON 对象中存在重复参数名，请保留一个值',
+    numericPrecision: '测试参数包含无法精确提交的数值，请检查数值范围'
   })
   return value as Record<string, unknown>
 }

@@ -819,6 +819,7 @@ import {
   type WorkflowClipboard
 } from '../../utils/workflowClipboard'
 import { verifyWorkflowResourceIntegrity } from '../../utils/workflowResourceIntegrity'
+import { assertJsonValueIntegrity } from '../../utils/jsonValueIntegrity'
 import ConditionEditor from '../../components/builder/ConditionEditor.vue'
 import {
   workflowVariables,
@@ -2302,7 +2303,12 @@ async function importDefinition(selection: UploadFile) {
       }))
     )
       return
-    const value = JSON.parse(await file.text())
+    const text = await file.text()
+    const value = JSON.parse(text)
+    assertJsonValueIntegrity(text, {
+      duplicateKey: '工作流定义包含重复的 JSON 属性，请为每个属性保留一个值。',
+      numericPrecision: '工作流定义包含无法精确保留的数值，请检查数值精度和范围。'
+    })
     const parsed = parseWorkflowJson(value)
     await verifyWorkflowResourceIntegrity(value.resources)
     const importedMeta = Object.assign(
