@@ -614,6 +614,37 @@ describe('赋值目标冲突', () => {
   })
 })
 
+describe('工具参数 JSON 保真', () => {
+  it.each([
+    ['{"data":{"amount":999.9999999999999999}}', '数值无法精确保存'],
+    [String.raw`{"data":{"amount":999.99,"\u0061mount":1000}}`, '重复属性']
+  ])('定位无法原样保存的工具参数 %s', (argsText, error) => {
+    const nodes = [node({ id: 'render', type: 'tool', tool: 'template_render', argsText })]
+    expect(workflowProblems(nodes, [], defaultWorkflowMeta())).toContainEqual(
+      expect.objectContaining({
+        code: 'TOOL_ARGUMENT_VALUE',
+        severity: 'error',
+        objectRef: 'node:render',
+        fieldPath: 'args',
+        message: expect.stringContaining(error)
+      })
+    )
+    expect(() => workflowDefinition(nodes, [])).toThrow(error)
+    expect(() => workflowYaml(nodes, [])).toThrow(error)
+  })
+
+  it('保留合法嵌套参数及不同对象各自的同名字段', () => {
+    const args = { data: { amount: 999.99, upper: { amount: 1000 }, text: '999.9999999999999999' } }
+    const nodes = [
+      node({ id: 'render', type: 'tool', tool: 'template_render', argsText: JSON.stringify(args) })
+    ]
+    expect(workflowProblems(nodes, [], defaultWorkflowMeta())).not.toContainEqual(
+      expect.objectContaining({ code: 'TOOL_ARGUMENT_VALUE' })
+    )
+    expect((workflowDefinition(nodes, []).nodes as Array<{ args: unknown }>)[0]!.args).toEqual(args)
+  })
+})
+
 describe('validateWorkflow', () => {
   let nodes: BuilderNode[]
   let edges: BuilderEdge[]

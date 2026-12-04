@@ -26,7 +26,13 @@ watch(
   () => props.modelValue,
   (value) => {
     try {
-      entries.value = objectEntries(value)
+      const parsed = objectEntries(value)
+      if (new Set(parsed.map(({ key }) => key)).size !== parsed.length) {
+        parseError.value = '参数名重复，请在专业 JSON 编辑中保留唯一的属性名。'
+        advanced.value = true
+        return
+      }
+      entries.value = parsed
       parseError.value = ''
     } catch {
       parseError.value = '参数格式不正确。请展开“专业 JSON 编辑”补齐对象格式，再保存。'

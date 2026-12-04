@@ -119,6 +119,23 @@ describe('节点编辑的真实变量与原值保留', () => {
     expect(wrapper.props('modelValue')).toContain('0.987654321987654321')
     expect(wrapper.text()).toContain('必填')
   })
+  it('重复的参数名保留在专业 JSON 编辑器，修正前不呈现有歧义的字段表单', async () => {
+    const original = String.raw`{"data":{"amount":1},"\u0064ata":{"amount":2}}`
+    const wrapper = mount(NodeArguments, {
+      props: { modelValue: original, label: '工具参数', variables }
+    })
+    wrappers.push(wrapper)
+    expect(wrapper.text()).toContain('参数名重复')
+    expect(wrapper.find('.argument-row').exists()).toBe(false)
+    expect(
+      wrapper.get<HTMLTextAreaElement>('textarea[aria-label="工具参数 JSON"]').element.value
+    ).toBe(original)
+    expect(wrapper.emitted('update:modelValue')).toBeUndefined()
+
+    await wrapper.setProps({ modelValue: '{"data":{"amount":2}}' })
+    expect(wrapper.text()).not.toContain('参数名重复')
+    expect(wrapper.find('.argument-row').exists()).toBe(true)
+  })
   it('参数引用变量写完整占位符，类型由运行时保留，原对象扩展不丢失', async () => {
     const wrapper = mount(NodeArguments, {
       props: {

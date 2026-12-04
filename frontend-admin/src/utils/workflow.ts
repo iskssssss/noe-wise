@@ -7,6 +7,7 @@
  */
 
 import { adminZhCN, formatAdminMessage } from '../i18n/zh-CN'
+import { assertJsonValueIntegrity } from './jsonValueIntegrity'
 import { parseTestNumber } from './testNumbers'
 
 const BUILDER_TEXT = adminZhCN.components.builder
@@ -310,8 +311,8 @@ function requireSerializableNodes(nodes: BuilderNode[]) {
         id: unsupported.id
       })
     )
-  const [duplicate] = duplicateAssignmentTargets(nodes)
-  if (duplicate) throw new Error(duplicate.message)
+  const problem = duplicateAssignmentTargets(nodes)[0] ?? toolArgumentValueProblems(nodes)[0]
+  if (problem) throw new Error(problem.message)
 }
 
 /**
@@ -1835,7 +1836,7 @@ export function recommendedWorkflowCapability(): Record<string, unknown> {
 }
 
 /** 同一赋值节点的完整行必须能无损转换为 args 对象。 */
-export function duplicateAssignmentTargets(nodes: BuilderNode[]) {
+function duplicateAssignmentTargets(nodes: BuilderNode[]) {
   const problems = []
   for (const node of nodes) {
     if (node.type !== 'assign') continue
@@ -1853,6 +1854,30 @@ export function duplicateAssignmentTargets(nodes: BuilderNode[]) {
         objectRef: `node:${node.id}`,
         fieldPath: `assignPairs[${index}].target`,
         message: `赋值 ${index + 1} 的目标字段 ${target} 重复，已在赋值 ${firstIndex + 1} 中配置`
+      })
+    }
+  }
+  return problems
+}
+
+function toolArgumentValueProblems(nodes: BuilderNode[]) {
+  const problems = []
+  for (const node of nodes) {
+    const args = node.type === 'tool' ? node.argsText?.trim() : ''
+    if (!args || parseJsonField(args) === null) continue
+    try {
+      assertJsonValueIntegrity(args, {
+        duplicateKey: '工具参数存在重复属性，请为每个对象保留唯一的属性名',
+        numericPrecision: '工具参数数值无法精确保存，请检查精度和范围'
+      })
+    } catch (error) {
+      if (!(error instanceof Error)) throw error
+      problems.push({
+        code: 'TOOL_ARGUMENT_VALUE',
+        severity: 'error' as const,
+        objectRef: `node:${node.id}`,
+        fieldPath: 'args',
+        message: error.message
       })
     }
   }
@@ -1899,7 +1924,7 @@ export function workflowProblems(
         message
       }
     })
-  problems.push(...duplicateAssignmentTargets(nodes))
+  problems.push(...duplicateAssignmentTargets(nodes), ...toolArgumentValueProblems(nodes))
   if (references) {
     const check = (
       text: string | undefined,
