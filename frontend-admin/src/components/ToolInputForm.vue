@@ -136,16 +136,8 @@ function fieldHelp(field: Field, mandatory: boolean) {
     ? `${help} 默认值：${String(field.default)}。`
     : help
 }
-function validateField(
-  field: Field,
-  value: string | number | boolean | undefined,
-  mandatory: boolean
-) {
+function validateField(field: Field, value: string | number | boolean) {
   const label = field.title || '此项'
-  if (value === undefined || value === '' || (typeof value === 'string' && !value.trim())) {
-    if (mandatory) throw Error(`请填写${label}`)
-    return
-  }
   if (field.enum && !field.enum.includes(value)) throw Error(`请从提供的选项中选择${label}`)
   if (field.type === 'number' || field.type === 'integer') {
     if (
@@ -179,13 +171,22 @@ function submit(action: 'accept' | 'decline') {
         const value = values[request.id]?.[key]
         if (action === 'accept') {
           try {
-            validateField(field, value, required(request.requestedSchema, key))
+            if (
+              value === undefined ||
+              value === null ||
+              (value === '' && field.type !== 'string')
+            ) {
+              if (required(request.requestedSchema, key))
+                throw Error(`请填写${field.title || '此项'}`)
+              continue
+            }
+            validateField(field, value)
+            content[request.id][key] = value
           } catch (cause) {
             fieldErrors[request.id + ':' + key] =
               cause instanceof Error ? cause.message : '请检查此项'
           }
         }
-        if (value !== undefined && value !== '') content[request.id][key] = value
       }
     }
     if (Object.keys(fieldErrors).length) throw Error('请检查标记的字段，修正后重新提交。')

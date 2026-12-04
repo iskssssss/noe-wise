@@ -84,7 +84,7 @@ export interface WorkflowReplyIdentity {
   runId: string
   actionId: string
   generation: string
-  kind: 'human' | 'workflow'
+  kind: 'human' | 'workflow' | 'tool'
   executionId?: string
   suspendRef?: string
   actionKey?: string
@@ -329,7 +329,7 @@ export function createWorkflowTestsApi(http: {
             run_id: string
             action_id: string
             generation: string
-            kind: 'human' | 'workflow'
+            kind: 'human' | 'workflow' | 'tool'
             execution_id?: string | null
             suspend_ref?: string | null
             action_key?: string | null

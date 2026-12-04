@@ -24,7 +24,7 @@ class WorkflowTestHistoryTest {
     private final ExecutionStore store=mock(ExecutionStore.class);
     private final WorkflowTestSessionService service=new WorkflowTestSessionService(
             tests,null,access,management,null,null,null,null,null,null,null,null,null,store,null,
-            new ObjectMapper(),new AgentRuntimeProperties(),mock(PlatformTransactionManager.class),null);
+            new ObjectMapper(),new AgentRuntimeProperties(),mock(PlatformTransactionManager.class),null,null);
 
     @AfterEach void clear() {TenantContext.clear();}
 

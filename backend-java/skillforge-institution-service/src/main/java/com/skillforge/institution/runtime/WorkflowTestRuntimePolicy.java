@@ -18,6 +18,7 @@ import com.skillforge.runtime.session.SessionExecutionWorkflows;
 import com.skillforge.runtime.session.spi.ExecutionStore;
 import java.util.*;
 import org.apache.ibatis.session.SqlSession;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 
@@ -29,16 +30,18 @@ public final class WorkflowTestRuntimePolicy {
     private final CapabilityMountResolver.Registry registry;
     private final ObjectMapper json;
     private final SessionExecutionWorkflows workflows;
+    private final ObjectProvider<AgentRuntimeWorkflowNodeExecutions> nodes;
     public WorkflowTestRuntimePolicy(WorkflowTestIsolation isolation,WorkflowTestRegistry mapper,
-            CapabilityMountResolver.Registry registry,ObjectMapper json,SessionExecutionWorkflows workflows) {
-        this.isolation=isolation;this.mapper=mapper;this.registry=registry;this.json=json;this.workflows=workflows;
+            CapabilityMountResolver.Registry registry,ObjectMapper json,SessionExecutionWorkflows workflows,
+            ObjectProvider<AgentRuntimeWorkflowNodeExecutions> nodes) {
+        this.isolation=isolation;this.mapper=mapper;this.registry=registry;this.json=json;this.workflows=workflows;this.nodes=nodes;
     }
     public static void configure(org.apache.ibatis.session.Configuration configuration) {WorkflowTestRegistry.configure(configuration);}
     public Optional<WorkflowTestRegistry.Snapshot> session(SessionRef session) {
         return isolation.session(Long.parseLong(session.tenantId().value()),session.sessionId());
     }
     /** 只允许原预留初始input或其正式Pending回复，客户端不能借标签构造用途。 */
-    public void input(Submission submission,String input,Optional<RunRef> response,boolean goalRound) {
+    public void input(Submission submission,String input,Optional<RunRef> response,boolean toolReply,boolean goalRound) {
         var session=submission.session();var test=isolation.session(session.getTenantId(),session.getSessionId());
         if(test.isEmpty()) {
             isolation.requireTarget(session.getTenantId(),session.getSessionId(),Long.valueOf(submission.agentId()));return;
@@ -52,9 +55,12 @@ public final class WorkflowTestRuntimePolicy {
                 ||request.context()!=null&&request.context().keySet().stream().anyMatch(key->!Set.of("end_user_id","input_id","root_input_id","trace_id","span_id","event_id","delegation_requester_id").contains(key)))
             throw denied("workflow_test_input_scope_rejected");
         if(response.isPresent()) {
-            if(!response.orElseThrow().equals(runRef(value)))throw denied("workflow_test_pending_owner_mismatch");
+            if(!allowsReplyRun(runRef(value),response.orElseThrow(),toolReply))throw denied("workflow_test_pending_owner_mismatch");
         } else if(!value.getInitialInputId().equals(input)||!value.getInitialInputId().equals(request.clientMessageId())||request.content().size()!=1
                 ||!((ChatContent.Text)request.content().getFirst()).text().equals(value.getInitialMessage()))throw denied("workflow_test_initial_input_required");
+    }
+    public boolean allowsReplyRun(RunRef root,RunRef reply,boolean toolReply) {
+        return root.equals(reply)||(toolReply&&root.tenantId().equals(reply.tenantId())&&nodes.getObject().isChildOf(reply,root));
     }
     public Optional<AgentExecutionProgram.AuthorizedWorkflowInvocation> initial(RunIdentity identity,List<FrozenWorkflowTarget> targets) {
         var test=session(identity.owner().sessionRef());if(test.isEmpty())return Optional.empty();var value=test.orElseThrow();

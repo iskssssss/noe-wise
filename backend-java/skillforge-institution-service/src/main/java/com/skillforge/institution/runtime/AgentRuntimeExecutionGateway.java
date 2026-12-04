@@ -138,7 +138,8 @@ public final class AgentRuntimeExecutionGateway implements ChatRuntimeGateway, A
         var response = submission.request().hitlResponse() == null || submission.request().hitlResponse().isEmpty()
                 ? Optional.<AgentRuntimeExecutionResponses.Reply>empty()
                 : Optional.of(AgentRuntimeExecutionResponses.decode(tenant, submission.request().hitlResponse(), payloads));
-        tests.input(submission,inputId,response.map(AgentRuntimeExecutionResponses.Reply::run),source==SubmissionSource.GOAL_ROUND);
+        tests.input(submission,inputId,response.map(AgentRuntimeExecutionResponses.Reply::run),
+                response.orElse(null) instanceof AgentRuntimeExecutionResponses.ToolReply,source==SubmissionSource.GOAL_ROUND);
         var runRef = response.map(AgentRuntimeExecutionResponses.Reply::run).orElseGet(() -> initialMessageRun(tenant, inputId));
         var previous = store.load(runRef);
         if (previous.isPresent() && !previous.orElseThrow().identity().owner().equals(owner))

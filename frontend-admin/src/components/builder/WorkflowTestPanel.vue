@@ -1273,7 +1273,7 @@ function sameReply(receipt: WorkflowReplyReceipt | undefined, operation: ReplyOp
     receipt.generation === operation.generation &&
     receipt.kind === operation.kind &&
     /^[1-9]\d*$/.test(receipt.acceptedRevision) &&
-    (operation.kind === 'human' ||
+    (operation.kind !== 'workflow' ||
       (receipt.executionId === operation.executionId &&
         receipt.suspendRef === operation.suspendRef &&
         receipt.actionKey === operation.actionKey &&
@@ -1393,7 +1393,9 @@ async function submitPending(
       ? response.human_input
       : 'workflow_input' in response
         ? response.workflow_input
-        : undefined
+        : 'tool_input' in response
+          ? response.tool_input
+          : undefined
   const operation: ReplyOperation | undefined = supported
     ? {
         waitKey: key,
@@ -1412,7 +1414,7 @@ async function submitPending(
               actionKey: response.workflow_input.action_key,
               executionRevision: response.workflow_input.execution_revision
             }
-          : { kind: 'human' as const })
+          : { kind: 'tool_input' in response ? ('tool' as const) : ('human' as const) })
       }
     : undefined
   busy.value = true

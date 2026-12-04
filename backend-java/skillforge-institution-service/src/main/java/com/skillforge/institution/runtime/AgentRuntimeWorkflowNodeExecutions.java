@@ -64,6 +64,10 @@ public final class AgentRuntimeWorkflowNodeExecutions implements WorkflowNodePro
         com.skillforge.runtime.adapter.jdbc.execution.JdbcWorkflowScriptCalls.configure(configuration);
     }
     public static boolean owns(ExecutionStore.Run run) { return WorkflowNodeRequests.reference(run.identity().runRef()).equals(run.configuration()); }
+    public boolean isChildOf(RunRef child, RunRef parent) {
+        return store.load(child).filter(AgentRuntimeWorkflowNodeExecutions::owns)
+                .map(run -> resourceOrigin(run).runRef().equals(parent)).orElse(false);
+    }
     /** 计量保留实际节点Run，只将授权来源解析到其已持久冻结的父Run；普通Run不改归属。 */
     public RunIdentity resourceOrigin(RunIdentity actual) {
         Objects.requireNonNull(actual);

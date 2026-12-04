@@ -151,20 +151,20 @@ class WorkflowTestRuntimePolicyTest {
         var f = new Fixture();
         var original = f.submission(f.test.getInitialMessage(), Map.of("end_user_id", 51L,
                 "root_input_id", "initial-request", "trace_id", "trace", "span_id", "span", "event_id", "event", "delegation_requester_id", "51"));
-        assertDoesNotThrow(() -> f.policy.input(original, "initial-request", Optional.empty(), false));
+        assertDoesNotThrow(() -> f.policy.input(original, "initial-request", Optional.empty(), false, false));
         var reply = f.submission("已核对当前待办", Map.of("end_user_id", 51L), "reply-input");
-        assertDoesNotThrow(() -> f.policy.input(reply, "reply-input", Optional.of(f.identity.runRef()), false));
-        assertDenied("workflow_test_initial_input_required", () -> f.policy.input(reply, "initial-request", Optional.empty(), false));
-        assertDenied("workflow_test_initial_input_required", () -> f.policy.input(original, "different-input", Optional.empty(), false));
+        assertDoesNotThrow(() -> f.policy.input(reply, "reply-input", Optional.of(f.identity.runRef()), false, false));
+        assertDenied("workflow_test_initial_input_required", () -> f.policy.input(reply, "initial-request", Optional.empty(), false, false));
+        assertDenied("workflow_test_initial_input_required", () -> f.policy.input(original, "different-input", Optional.empty(), false, false));
         assertDenied("workflow_test_initial_input_required", () -> f.policy.input(
                 f.submission(f.test.getInitialMessage(), Map.of("end_user_id", 51L), "different-client-message"),
-                "initial-request", Optional.empty(), false));
-        assertDenied("workflow_test_pending_owner_mismatch", () -> f.policy.input(reply, "reply-input", Optional.of(new RunRef(Fixture.TENANT, "run:other")), false));
-        assertDenied("workflow_test_identity_mismatch", () -> f.policy.input(original, "initial-request", Optional.empty(), true));
+                "initial-request", Optional.empty(), false, false));
+        assertDenied("workflow_test_pending_owner_mismatch", () -> f.policy.input(reply, "reply-input", Optional.of(new RunRef(Fixture.TENANT, "run:other")), false, false));
+        assertDenied("workflow_test_identity_mismatch", () -> f.policy.input(original, "initial-request", Optional.empty(), false, true));
         assertDenied("workflow_test_input_scope_rejected", () -> f.policy.input(f.submission(f.test.getInitialMessage(),
-                Map.of("end_user_id", 51L, "workflow_test", true)), "initial-request", Optional.empty(), false));
+                Map.of("end_user_id", 51L, "workflow_test", true)), "initial-request", Optional.empty(), false, false));
         when(f.access.currentSubject()).thenReturn(new FoundationAccess.Subject(false, "7", "62"));
-        assertDenied("workflow_test_owner_mismatch", () -> f.policy.input(original, "initial-request", Optional.empty(), false));
+        assertDenied("workflow_test_owner_mismatch", () -> f.policy.input(original, "initial-request", Optional.empty(), false, false));
     }
 
     @Test void rootDispatchAndResumeRequireTheTrustedOriginAndUnchangedParameters() {
@@ -178,6 +178,22 @@ class WorkflowTestRuntimePolicyTest {
         assertFalse(f.allowed(f.prepared(f.resume(model))));
         assertFalse(f.allowed(f.prepared(f.dispatch(new SessionExecutionWorkflows.AuthorizedInputOrigin("workflow-test:other"), f.parameters))));
         assertFalse(f.allowed(f.prepared(f.dispatch(f.origin, new TypedPayload("application/json", "{\"count\":1}")))));
+    }
+
+    @Test void onlyToolRepliesMayAddressANodeOfTheOriginalTestRun() {
+        var f = new Fixture();
+        var reply = f.submission("", Map.of("end_user_id", 51L), "reply-input");
+        var node = new RunRef(Fixture.TENANT, "workflow-node-run:verified-child");
+        var nodes = mock(AgentRuntimeWorkflowNodeExecutions.class);
+        when(f.nodes.getObject()).thenReturn(nodes);
+        when(nodes.isChildOf(node, f.identity.runRef())).thenReturn(true);
+
+        assertDoesNotThrow(() -> f.policy.input(reply, "reply-input", Optional.of(node), true, false));
+        assertDenied("workflow_test_pending_owner_mismatch",
+                () -> f.policy.input(reply, "reply-input", Optional.of(node), false, false));
+        assertDenied("workflow_test_pending_owner_mismatch",
+                () -> f.policy.input(reply, "reply-input",
+                        Optional.of(new RunRef(Fixture.TENANT, "workflow-node-run:other-test")), true, false));
     }
 
     @Test void closingClosedAndExpiredStopNewDispatchButKeepOriginalCancelAndQueryAvailable() {
@@ -233,7 +249,10 @@ class WorkflowTestRuntimePolicyTest {
         private final FrozenToolTarget toolTarget = toolTarget(ToolEffect.READ_ONLY, "221", 3);
         private final TypedPayload parameters = new TypedPayload("application/json", "{\"accepted\":false,\"count\":0}");
         private final SessionExecutionWorkflows.AuthorizedInputOrigin origin = new SessionExecutionWorkflows.AuthorizedInputOrigin("workflow-test:41");
-        private final WorkflowTestRuntimePolicy policy = new WorkflowTestRuntimePolicy(new WorkflowTestIsolation(testRegistry, access), testRegistry, registry, json, workflows);
+        @SuppressWarnings("unchecked")
+        private final org.springframework.beans.factory.ObjectProvider<AgentRuntimeWorkflowNodeExecutions> nodes =
+                mock(org.springframework.beans.factory.ObjectProvider.class);
+        private final WorkflowTestRuntimePolicy policy = new WorkflowTestRuntimePolicy(new WorkflowTestIsolation(testRegistry, access), testRegistry, registry, json, workflows, nodes);
 
         private Fixture() {
             when(testRegistry.bySession(7, "test-session")).thenAnswer(ignored -> test);

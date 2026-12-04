@@ -19,6 +19,7 @@ import com.skillforge.core.workflow.*;
 import com.skillforge.core.workflow.execution.WorkflowDefinitionContract;
 import com.skillforge.institution.service.WorkflowManagementService;
 import com.skillforge.institution.runtime.AgentRuntimeRunControls;
+import com.skillforge.institution.runtime.WorkflowTestRuntimePolicy;
 import com.skillforge.runtime.api.RunRef;
 import com.skillforge.runtime.api.InputId;
 import com.skillforge.runtime.api.SessionSubject;
@@ -58,6 +59,7 @@ public class WorkflowTestSessionService {
     private final ExecutionStore store;
     private final ObjectProvider<AgentRuntimeRunControls> controls;
     private final ObjectProvider<WorkflowTestCancellation> cancellation;
+    private final WorkflowTestRuntimePolicy runtimePolicy;
     private final ObjectMapper json;
     private final SessionRuntimePayloads.InputValidator inputs;
     private final org.springframework.transaction.support.TransactionTemplate transactions;
@@ -67,10 +69,12 @@ public class WorkflowTestSessionService {
             WorkflowInstallationTargetAccess targets,CapabilityCatalogService catalog,CapabilityMountResolver.Registry registry,
             AgentTestProvisioningService agents,EndUserService users,
             SessionService sessions,FoundationOrganizationService organization,ExecutionStore store,ObjectProvider<AgentRuntimeRunControls> controls,
-            ObjectMapper json,AgentRuntimeProperties properties,org.springframework.transaction.PlatformTransactionManager transactionManager,ObjectProvider<WorkflowTestCancellation> cancellation) {
+            ObjectMapper json,AgentRuntimeProperties properties,org.springframework.transaction.PlatformTransactionManager transactionManager,
+            ObjectProvider<WorkflowTestCancellation> cancellation,WorkflowTestRuntimePolicy runtimePolicy) {
         this.tests=tests;this.isolation=isolation;this.access=access;this.management=management;this.definitions=definitions;
         this.bindings=bindings;this.targets=targets;this.catalog=catalog;this.registry=registry;this.agents=agents;
         this.users=users;this.sessions=sessions;this.organization=organization;this.store=store;this.controls=controls;this.cancellation=cancellation;
+        this.runtimePolicy=runtimePolicy;
         this.json=json.copy().enable(SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS);
         transactions=new org.springframework.transaction.support.TransactionTemplate(transactionManager);
         inputs=new SessionRuntimePayloads.InputValidator(properties.getMaxPayloadCodeUnits(),properties.getMaxPayloadNodes(),properties.getMaxPayloadDepth());
@@ -215,9 +219,10 @@ public class WorkflowTestSessionService {
         var session=sessions.require(test.getTenantId().toString(),test.getSessionId());
         if(!Objects.equals(session.tenantId(),test.getTenantId())||!Objects.equals(session.sessionId(),test.getSessionId())
                 ||!Objects.equals(session.endUserId(),test.getEndUserId())||!Objects.equals(session.agentId(),test.getAgentId()))return null;
-        var expectedRun=runRef(test);
-        if(inputId==null||inputId.isBlank()||actionId==null||actionId.isBlank()||generation<=0
-                ||!expectedRun.runId().equals(runId))return null;
+        if(inputId==null||inputId.isBlank()||runId==null||runId.isBlank()||actionId==null||actionId.isBlank()||generation<=0)return null;
+        var root=runRef(test);
+        var expectedRun=new RunRef(root.tenantId(),runId);
+        if(!root.equals(expectedRun)&&(!"tool".equals(kind)||!runtimePolicy.allowsReplyRun(root,expectedRun,true)))return null;
         var run=store.load(expectedRun).orElse(null);
         if(run==null)return null;
         var owner=run.identity().owner();
@@ -238,8 +243,9 @@ public class WorkflowTestSessionService {
                     ||!workflow.execution().executionId().equals(executionId)
                     ||!workflow.suspendRef().equals(suspendRef)||!workflow.actionKey().equals(actionKey)
                     ||executionRevision==null||workflow.executionRevision()!=executionRevision)return null;
-        } else if("human".equals(kind)) {
-            if(waiting.kind()!=ExecutionStore.WaitKind.HUMAN||executionId!=null||suspendRef!=null
+        } else if("human".equals(kind)||"tool".equals(kind)) {
+            var expectedKind="tool".equals(kind)?ExecutionStore.WaitKind.TOOL:ExecutionStore.WaitKind.HUMAN;
+            if(waiting.kind()!=expectedKind||executionId!=null||suspendRef!=null
                     ||actionKey!=null||executionRevision!=null)return null;
         } else return null;
         return new ReplyReceipt(test.getId().toString(),test.getSessionId(),expectedRun.runId(),inputId,actionId,

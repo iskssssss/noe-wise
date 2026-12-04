@@ -37,7 +37,60 @@ function response(wrapper: ReturnType<typeof mount>) {
   }
   return { value, body: JSON.parse(value.tool_input.responses.r.result.canonical_json) }
 }
+function textRequest(
+  properties: Record<string, Record<string, unknown>>,
+  required: string[]
+): RuntimePendingInteraction {
+  return {
+    ...pending,
+    card: {
+      ...pending.card!,
+      requests: [
+        {
+          id: 'r',
+          message: '请填写备注',
+          requested_schema: { type: 'object', properties, required }
+        }
+      ]
+    }
+  }
+}
 describe('机构工具参数表单', () => {
+  it('保留显式空文本和空白字符，省略未填写的可选文本', async () => {
+    const request = textRequest(
+      {
+        note: { type: 'string', default: '', minLength: 0 },
+        whitespace: { type: 'string', default: ' ', minLength: 1 },
+        edited: { type: 'string', default: '原草稿' },
+        omitted: { type: 'string' }
+      },
+      ['note', 'whitespace']
+    )
+    const wrapper = mount(ToolInputForm, { props: { pending: request, busy: false } })
+    await wrapper.findAll('input')[2]!.setValue('')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(wrapper.emitted('respond')).toHaveLength(1)
+    expect(response(wrapper).body).toEqual({
+      action: 'accept',
+      content: { note: '', whitespace: ' ', edited: '' }
+    })
+    wrapper.unmount()
+  })
+
+  it.each([
+    [{ type: 'string', title: '备注', minLength: 0 }, '请填写备注'],
+    [{ type: 'string', title: '备注', minLength: 1, default: '' }, '备注长度不符合要求']
+  ])('区分缺少必填文本和空文本长度不足', async (field, message) => {
+    const request = textRequest({ note: field }, ['note'])
+    const wrapper = mount(ToolInputForm, { props: { pending: request, busy: false } })
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(wrapper.emitted('respond')).toBeUndefined()
+    await vi.waitFor(() => expect(wrapper.get('.el-form-item__error').text()).toBe(message))
+    wrapper.unmount()
+  })
+
   it('采用已声明默认值，保留false和0，未回答的可选布尔不提交', async () => {
     const wrapper = mount(ToolInputForm, { props: { pending, busy: false } })
     await wrapper.get('form').trigger('submit')

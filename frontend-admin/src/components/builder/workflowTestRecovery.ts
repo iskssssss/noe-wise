@@ -44,7 +44,7 @@ export function parseWorkflowTestRecovery(text: string): Recovery {
           typeof item.sessionId !== 'string' ||
           typeof item.actionId !== 'string' ||
           !/^[1-9]\d*$/.test(item.generation) ||
-          !['human', 'workflow'].includes(item.kind) ||
+          !['human', 'workflow', 'tool'].includes(item.kind) ||
           typeof item.runRevision !== 'string' ||
           (item.accepted !== undefined && typeof item.accepted !== 'boolean') ||
           (item.kind === 'workflow' &&

@@ -31,7 +31,7 @@ class AgentRuntimeExecutionGatewayOpenPlatformMessageTest {
         var restored=TenantContext.callWithTenant("1",()->f.gateway.findOpenPlatformMessageReceipt(principal,f.session.toBuilder().integrationId("integration").build(),input)).orElseThrow();
         assertEquals(input,restored.inputId());assertEquals(first.runId(),restored.runId());assertEquals(first.eventId(),restored.eventId());
         var submissions=ArgumentCaptor.forClass(ChatRuntimeGateway.Submission.class);
-        verify(tests,times(2)).input(submissions.capture(),eq(input),eq(Optional.empty()),eq(false));
+        verify(tests,times(2)).input(submissions.capture(),eq(input),eq(Optional.empty()),eq(false),eq(false));
         var original=submissions.getAllValues().getFirst().request();
         assertEquals(64,original.clientMessageId().length());assertTrue(original.clientMessageId().matches("[a-f0-9]{64}"));
         assertNotEquals(input,original.clientMessageId());
@@ -52,7 +52,7 @@ class AgentRuntimeExecutionGatewayOpenPlatformMessageTest {
         TenantContext.callWithTenant("1",()->f.gateway.acceptMessage(principal,f.session,input,new OpenPlatformMessageRequest("正文")));
         var submission=ArgumentCaptor.forClass(ChatRuntimeGateway.Submission.class);
         verify((WorkflowTestRuntimePolicy)ReflectionTestUtils.getField(f.gateway,"tests"))
-                .input(submission.capture(),eq(input),eq(Optional.empty()),eq(false));
+                .input(submission.capture(),eq(input),eq(Optional.empty()),eq(false),eq(false));
         return submission.getValue().request().clientMessageId();
     }
 

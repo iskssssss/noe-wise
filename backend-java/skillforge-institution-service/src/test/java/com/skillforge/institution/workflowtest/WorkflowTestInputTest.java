@@ -49,7 +49,7 @@ class WorkflowTestInputTest {
     private final WorkflowInstallationTargetAccess targets=mock(WorkflowInstallationTargetAccess.class);
     private final WorkflowTestSessionService service=new WorkflowTestSessionService(
             tests,null,access,management,definitions,bindings,targets,catalog,registry,agents,users,sessions,null,null,null,
-            json,new AgentRuntimeProperties(),mock(PlatformTransactionManager.class),null);
+            json,new AgentRuntimeProperties(),mock(PlatformTransactionManager.class),null,null);
 
     @AfterEach void clear() {TenantContext.clear();}
 

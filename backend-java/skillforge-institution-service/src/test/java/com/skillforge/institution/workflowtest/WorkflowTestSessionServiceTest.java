@@ -44,7 +44,7 @@ class WorkflowTestSessionServiceTest {
     private final RunRef runRef = new RunRef(new TenantId("17"), "run:workflow-test:41");
     private final WorkflowTestSessionService service = new WorkflowTestSessionService(
             tests, isolation, access, null, null, null, null, null, null, null, null, null, null, store, controls,
-            new ObjectMapper(), new AgentRuntimeProperties(), transactions, cancellation);
+            new ObjectMapper(), new AgentRuntimeProperties(), transactions, cancellation, null);
 
     @AfterEach void clear() { TenantContext.clear(); }
 
