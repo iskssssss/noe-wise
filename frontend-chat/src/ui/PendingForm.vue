@@ -207,6 +207,15 @@ async function send(decision: string, selection?: NonNullable<Card['actions']>[n
     invalid?.closest('.chat-field')?.scrollIntoView?.({ block: 'center' })
   }
 }
+function decimalIdentity(literal: string): string {
+  const [mantissa, exponent = '0'] = literal.toLowerCase().split('e')
+  const [integer, fraction = ''] = mantissa!.replace(/^-/, '').split('.')
+  const digits = (integer + fraction).replace(/^0+/, '')
+  if (!digits) return '0'
+  const significant = digits.replace(/0+$/, '')
+  const scale = Number(exponent) - fraction.length + digits.length - significant.length
+  return `${literal.startsWith('-') ? '-' : ''}${significant}e${scale}`
+}
 function validate(schema: Schema, value: unknown, required: boolean) {
   const label = schema.title ?? '字段'
   if (required && (value === '' || value === null || value === undefined))
@@ -214,15 +223,22 @@ function validate(schema: Schema, value: unknown, required: boolean) {
   if (value === '' || value === null || value === undefined) return
   if (schema.enum && !schema.enum.includes(value as string | number | boolean))
     throw new Error(`${label}请选择提供的选项。`)
-  if (schema.type === 'integer' && !Number.isInteger(Number(value)))
-    throw new Error(`${label}必须是整数。`)
-  if (
-    ['number', 'integer'].includes(schema.type ?? '') &&
-    (!Number.isFinite(Number(value)) ||
-      (typeof schema.minimum === 'number' && Number(value) < schema.minimum) ||
-      (typeof schema.maximum === 'number' && Number(value) > schema.maximum))
-  )
-    throw new Error(`${label}超出允许范围。`)
+  if (schema.type === 'number' || schema.type === 'integer') {
+    const number = Number(value)
+    if (
+      !Number.isFinite(number) ||
+      (typeof schema.minimum === 'number' && number < schema.minimum) ||
+      (typeof schema.maximum === 'number' && number > schema.maximum)
+    )
+      throw new Error(`${label}超出允许范围。`)
+    if (
+      (Number.isInteger(number) && !Number.isSafeInteger(number)) ||
+      (typeof value === 'string' && decimalIdentity(value) !== decimalIdentity(String(number)))
+    )
+      throw new Error(`${label}无法精确提交，请检查数值精度和范围。`)
+    if (schema.type === 'integer' && !Number.isInteger(number))
+      throw new Error(`${label}必须是整数。`)
+  }
   if (
     schema.type === 'string' &&
     ((typeof schema.minLength === 'number' &&

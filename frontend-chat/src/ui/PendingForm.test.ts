@@ -32,6 +32,56 @@ const pending: Pending = {
 }
 describe('独立工具补参表单', () => {
   it.each([
+    { type: 'integer', text: '9007199254740993', expected: undefined },
+    { type: 'integer', text: '9007199254740991', expected: 9007199254740991 },
+    { type: 'number', text: '999.9999999999999999', expected: undefined },
+    { type: 'number', text: '9.9999e2', expected: 999.99 },
+    { type: 'number', text: '1e-400', expected: undefined },
+    { type: 'number', text: '0.000', expected: 0 }
+  ] as const)('补参数值 $text 不会舍入成其他值', async ({ type, text, expected }) => {
+    const request = pending.card!.requests![0]!
+    const wrapper = mount(PendingForm, {
+      props: {
+        pending: {
+          ...pending,
+          card: {
+            ...pending.card!,
+            requests: [
+              {
+                ...request,
+                requested_schema: {
+                  ...request.requested_schema,
+                  properties: { count: { type, title: '数值' } }
+                }
+              }
+            ]
+          }
+        },
+        busy: false
+      }
+    })
+    try {
+      const input = wrapper.get('input')
+      await input.setValue(text)
+      expect((input.element as HTMLInputElement).value).toBe(text)
+      await wrapper.get('form').trigger('submit')
+      await flushPromises()
+      const result = wrapper.emitted('submit')?.[0]?.[0] as ToolSubmission | undefined
+      if (expected === undefined) {
+        expect(result).toBeUndefined()
+        expect(wrapper.text()).toContain('数值无法精确提交')
+      } else {
+        expect(JSON.parse(result!.tool_input.responses.request.result.canonical_json)).toEqual({
+          action: 'accept',
+          content: { count: expected }
+        })
+      }
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it.each([
     { minLength: 2, maxLength: 2, text: '𠮷野', valid: true },
     { minLength: 1, maxLength: 1, text: '😀', valid: true },
     { minLength: 2, maxLength: 2, text: '𠮷', valid: false },
