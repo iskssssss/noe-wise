@@ -863,9 +863,12 @@ export function useConversation() {
       .filter((part) => part.type === 'text')
       .map((part) => part.text)
       .join('')
+    const submittedReferences = references.value.filter((reference) =>
+      body.references?.some((source) => JSON.stringify(source) === JSON.stringify(reference.source))
+    )
     // 回执可早于 HTTP 和产品历史落库；已受理的公开输入先按同一消息身份展示，不重复创建。
     if (
-      (body.content.length || body.context.attachment_ids?.length) &&
+      (body.content.length || body.context.attachment_ids?.length || body.references?.length) &&
       !history.value.messages.some((message) => message.message_id === body.client_message_id)
     )
       history.value.messages = mergeMessages(history.value.messages, [
@@ -875,6 +878,7 @@ export function useConversation() {
           message_version: 1,
           role: 'user',
           content: submittedText,
+          ...(submittedReferences.length ? { references: submittedReferences } : {}),
           input_id: body.client_message_id,
           root_input_id: body.client_message_id,
           ...(run ? { root_run_id: run } : {}),
@@ -1341,7 +1345,8 @@ export function useConversation() {
       !draft.value.trim() &&
       !images.value.length &&
       !attachments.value.length &&
-      !pastedTexts.value.length
+      !pastedTexts.value.length &&
+      !references.value.length
     )
       return
     const version = selection

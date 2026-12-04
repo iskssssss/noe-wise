@@ -1067,6 +1067,24 @@ describe('长文本粘贴附件接入', () => {
       wrapper.unmount()
     }
   })
+
+  it('只有引用时也允许发送，移除最后一条引用后恢复空消息保护', async () => {
+    holder.state.references = [
+      { label: '原回答', source: { kind: 'message', message_id: 'original', message_version: 1 } }
+    ]
+    const wrapper = renderComposer()
+    try {
+      const send = wrapper.get('button[aria-label="发送消息"]')
+      expect(send.attributes('disabled')).toBeUndefined()
+      await wrapper.get('form.composer-form').trigger('submit')
+      await flushPromises()
+      expect(holder.state.submit).toHaveBeenCalledTimes(1)
+      await wrapper.get('button[aria-label="移除引用"]').trigger('click')
+      expect(send.attributes('disabled')).toBeDefined()
+    } finally {
+      wrapper.unmount()
+    }
+  })
 })
 
 describe('流式滚动跟随', () => {

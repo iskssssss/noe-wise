@@ -218,6 +218,31 @@ class ChatServiceCoverageTest {
     }
 
     @Test
+    void referenceOnlyMessageCountsOnceOnExactReplay() {
+        var reference = new com.skillforge.core.chat.contract.ChatInputReference.Message(
+                new com.skillforge.core.chat.contract.ChatInputReference.SessionSource(), "original-answer", 1L);
+        var request = new ChatRequest(List.of(), "sess-1", "7100", null, null, null, null, null,
+                "input-reference-only", null, Map.of("end_user_id", endUserId), List.of(reference));
+
+        service.runChat(request, null);
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<Map<String,Object>> metadata = ArgumentCaptor.forClass(Map.class);
+        verify(memory).append(eq(tenantId), eq("sess-1"), eq(endUserId), eq(ChatConstants.ROLE_USER),
+                eq(""), metadata.capture(), eq("input-reference-only"));
+        assertEquals(List.of(), metadata.getValue().get("content_parts"));
+        when(memory.findByMessageId(tenantId, "input-reference-only")).thenReturn(new MemoryService.ArchivedChatMessage(
+                "sess-1", new ChatMessageRecord("input-reference-only", "user", "", Instant.now(), metadata.getValue())));
+
+        service.runChat(request, null);
+
+        verify(runtimeGateway, times(2)).submit(any());
+        verify(memory).append(anyString(), anyString(), any(), anyString(), anyString(), any(), any());
+        verify(sessions).incrementMessageCount(tenantId, "sess-1");
+        verify(costs).recordRequest(any(), any(), any(), any(), any());
+    }
+
+    @Test
     void changedAttachmentSelectionOnReplayIsRejectedWithoutHostWrite() {
         var attachmentIds = List.of("67d0c2cf-a7a0-4b4c-b283-78e2c12cf711");
         var content = com.skillforge.core.chat.contract.ChatContent.text("依据附件回答");

@@ -284,6 +284,13 @@ function pending(turn: ConversationTurn) {
                 </template>
               </template>
               <Markdown v-else :text="message.content" />
+              <p
+                v-for="(reference, index) in message.references"
+                :key="index"
+                class="reference-label"
+              >
+                {{ reference.label }}
+              </p>
             </MessageBody>
           </article>
           <template v-if="message.role === 'user'">

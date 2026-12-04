@@ -490,11 +490,10 @@ const connectionRef = ref<FormInstance>(),
   composerRef = ref<FormInstance>()
 const messageInputRef = ref<{ input?: HTMLTextAreaElement; focus: () => void }>()
 const messageHasResources = computed(() =>
-  Boolean(c.images.length || c.attachments.length || c.pastedTexts.length)
+  Boolean(c.images.length || c.attachments.length || c.pastedTexts.length || c.references.length)
 )
-watch(
-  () => c.composerDraft,
-  () => composerRef.value?.clearValidate('composerDraft')
+watch([() => c.composerDraft, messageHasResources], () =>
+  composerRef.value?.clearValidate('composerDraft')
 )
 const connectionRules: FormRules = {
   address: [
@@ -1548,7 +1547,7 @@ const formTipId = useId()
             @submit.prevent="send"
           >
             <ComposerAttachments
-              v-if="c.inputMode === 'message' && (messageHasResources || c.references.length)"
+              v-if="c.inputMode === 'message' && messageHasResources"
               :pasted-texts="c.pastedTexts"
               :attachments="c.attachments"
               :images="c.images"
@@ -1697,7 +1696,7 @@ const formTipId = useId()
                         : c.targetDisabled
                           ? '团队已停用，在团队管理中重新启用后可继续对话'
                           : !c.draft.trim() && !messageHasResources
-                            ? '请输入消息或添加附件'
+                            ? '请输入消息或添加附件、引用'
                             : '发送消息'
                   "
                   ><span v-if="c.inputMode === 'supplement'">发送补充</span

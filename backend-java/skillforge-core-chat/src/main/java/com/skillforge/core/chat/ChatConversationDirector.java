@@ -173,7 +173,8 @@ public class ChatConversationDirector {
             }
             String sessionId = session.getSessionId();
 
-            boolean hasUserMessage = !request.content().isEmpty() || !attachmentIds(request).isEmpty();
+            boolean hasUserMessage = !request.content().isEmpty() || !attachmentIds(request).isEmpty()
+                    || !request.references().isEmpty();
             String inputMessageId = hasUserMessage ? request.clientMessageId() : null;
             // Runtime 或 Team receipt 是入口的权威可重放事实；拒绝时不得先写产品消息或计数。
             boolean collaborationOnly = result != null

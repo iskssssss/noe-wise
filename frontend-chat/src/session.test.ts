@@ -1539,6 +1539,29 @@ describe('长粘贴文本草稿生命周期', () => {
     expect(state.attachmentFiles.value).toEqual({})
   })
 
+  it('仅引用消息发送原选择器，HTTP 回执保留可见用户消息', async () => {
+    await connect()
+    const reference = {
+      label: '原回答',
+      source: {
+        kind: 'message',
+        source: { kind: 'session' },
+        message_id: 'original',
+        message_version: 1
+      }
+    }
+    state.reference(reference)
+    await state.submit()
+    expect(posts).toHaveLength(1)
+    const sent = JSON.parse(posts[0]!)
+    expect(sent.content).toEqual([])
+    expect(sent.references).toEqual([reference.source])
+    expect(state.references.value).toEqual([])
+    expect(
+      state.history.value.messages.find((item) => item.message_id === sent.client_message_id)
+    ).toMatchObject({ role: 'user', content: '', references: [reference] })
+  })
+
   it('异步上传使用发送前正文快照，变化后的草稿不清除', async () => {
     await connect()
     state.draft.value = '发送前正文'
