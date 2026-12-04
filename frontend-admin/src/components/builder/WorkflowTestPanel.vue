@@ -1575,6 +1575,12 @@ const canChooseHistory = computed(
 )
 async function chooseHistory(item: WorkflowTestHistoryItem) {
   if (!canChooseHistory.value) return
+  error.value = ''
+  if (recovery.value?.testSessionId === item.testSessionId) {
+    historyOpen.value = false
+    await refresh()
+    return
+  }
   const workflow = props.workflowId,
     identity = props.identityVersion,
     authSession = localStorage.getItem(authSessionKey)
@@ -1582,7 +1588,6 @@ async function chooseHistory(item: WorkflowTestHistoryItem) {
   const version = epoch
   choosingHistory.value = true
   busy.value = true
-  error.value = ''
   try {
     const value = await api.workflowTests.get(item.testSessionId, { silent: true })
     if (!props.modelValue || version !== epoch || !sameIdentity(identity, authSession, workflow))

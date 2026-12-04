@@ -269,6 +269,46 @@ describe('重新登录后的工作流测试历史', () => {
       '尚未提交的新输入'
     )
   })
+  it('重选当前已关闭记录时保留原结果，只查询一次测试状态', async () => {
+    mocks.testHistory.mockResolvedValue({ items: [item], nextBeforeId: null })
+    mocks.get.mockResolvedValue(
+      receipt({ status: 'closed', closeStatus: 'closed', runId: 'run:1', runStatus: 'completed' })
+    )
+    const result = {
+      session_id: 'session:1',
+      messages: [{ message_id: 'answer:1', role: 'assistant', content: '原测试结果' }],
+      pending_interactions: []
+    }
+    mocks.history.mockResolvedValue(result)
+    const wrapper = render()
+    await flushPromises()
+    await button(wrapper, '测试历史').trigger('click')
+    await flushPromises()
+    await dom().get('[aria-label="查看测试：原测试消息"]').trigger('click')
+    await flushPromises()
+    expect(dom().text()).toContain('原测试结果')
+
+    let finish!: (value: typeof result) => void
+    mocks.history.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve
+        })
+    )
+    mocks.get.mockClear()
+    await button(wrapper, '测试历史').trigger('click')
+    await flushPromises()
+    await dom().get('[aria-label="查看测试：原测试消息"]').trigger('click')
+    await flushPromises()
+    expect(dom().text()).toContain('原测试结果')
+    expect(dom().text()).not.toContain('尚无公开消息记录')
+    expect(mocks.get).toHaveBeenCalledTimes(1)
+    finish(result)
+    await flushPromises()
+    expect(dom().text()).toContain('原测试结果')
+    expect(mocks.create).not.toHaveBeenCalled()
+    expect(mocks.submit).not.toHaveBeenCalled()
+  })
   it('历史尚无Run回执时保留未知，不提供补发初始输入入口', async () => {
     mocks.testHistory.mockResolvedValue({
       items: [{ ...item, status: 'ready' }],
