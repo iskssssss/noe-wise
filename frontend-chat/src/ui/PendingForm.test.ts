@@ -675,6 +675,52 @@ function submittedContent(wrapper: ReturnType<typeof mount>) {
   return JSON.parse(result.tool_input.responses.request.result.canonical_json).content
 }
 describe('补参选择的值与展示语义', () => {
+  it('拒绝无效邮箱并保留当前补参，纠正后提交原文', async () => {
+    const wrapper = mount(PendingForm, {
+      props: {
+        pending: toolPending({ email: { type: 'string', format: 'email', title: '工单邮箱' } }, [
+          'email'
+        ]),
+        busy: false
+      }
+    })
+    try {
+      const input = wrapper.get<HTMLInputElement>('input[type="email"]')
+      await input.setValue('invalid-email')
+      await wrapper.get('form').trigger('submit')
+      await flushPromises()
+      expect(wrapper.text()).toContain('工单邮箱格式不正确。')
+      expect(input.element.value).toBe('invalid-email')
+      expect(wrapper.emitted('submit')).toBeUndefined()
+      await input.setValue('ops+ticket@example.com')
+      await wrapper.get('form').trigger('submit')
+      await flushPromises()
+      expect(submittedContent(wrapper)).toEqual({ email: 'ops+ticket@example.com' })
+      expect(wrapper.emitted('submit')).toHaveLength(1)
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it('清空可选邮箱后省略该字段', async () => {
+    const wrapper = mount(PendingForm, {
+      props: {
+        pending: toolPending({ email: { type: 'string', format: 'email' } }),
+        busy: false
+      }
+    })
+    try {
+      const input = wrapper.get('input[type="email"]')
+      await input.setValue('ops@example.com')
+      await input.setValue('')
+      await wrapper.get('form').trigger('submit')
+      await flushPromises()
+      expect(submittedContent(wrapper)).toEqual({})
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
   it('保留显式空字符串，省略未填写的可选文本', async () => {
     const wrapper = mount(PendingForm, {
       props: {

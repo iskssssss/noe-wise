@@ -217,7 +217,11 @@ function decimalIdentity(literal: string): string {
   return `${literal.startsWith('-') ? '-' : ''}${significant}e${scale}`
 }
 function missingValue(schema: Schema, value: unknown): boolean {
-  return value === undefined || value === null || (value === '' && schema.type !== 'string')
+  return (
+    value === undefined ||
+    value === null ||
+    (value === '' && (schema.type !== 'string' || schema.format === 'email'))
+  )
 }
 function validate(schema: Schema, value: unknown, required: boolean) {
   const label = schema.title ?? '字段'
@@ -250,6 +254,13 @@ function validate(schema: Schema, value: unknown, required: boolean) {
       (typeof schema.maxLength === 'number' && Array.from(String(value)).length > schema.maxLength))
   )
     throw new Error(`${label}长度不符合要求。`)
+  if (schema.type === 'string' && schema.format === 'email') {
+    const input = document.createElement('input')
+    input.type = 'email'
+    input.value = String(value)
+    if (input.validity.typeMismatch || input.value !== value)
+      throw new Error(`${label}格式不正确。`)
+  }
 }
 </script>
 <template>
