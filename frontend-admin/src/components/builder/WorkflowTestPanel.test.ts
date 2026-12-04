@@ -1318,6 +1318,28 @@ describe('真实Workflow测试面板边界', () => {
   })
 
   it.each([
+    { coverage: 'NO_CALLS', calls: 0, tokens: null, unknown: 0, display: '无模型调用' },
+    { coverage: 'UNKNOWN', calls: 1, tokens: null, unknown: 1, display: '未知' },
+    { coverage: 'COMPLETE', calls: 1, tokens: '0', unknown: 0, display: '0' }
+  ])(
+    'Token 展示区分 $coverage 与有效计量',
+    async ({ coverage, calls, tokens, unknown, display }) => {
+      mocks.trace.mockResolvedValue({
+        summary: { session_id: 'session:1', coverage: { status: coverage } },
+        usage_summary: { calls, tokens, unknown_usage_calls: unknown, amount_by_currency: {} }
+      })
+      render()
+      await flushPromises()
+      await dom().get('form').trigger('submit')
+      await flushPromises()
+      const usage = dom().findAll('.el-descriptions__cell')
+      const label = usage.findIndex((cell) => cell.text() === 'Token')
+      expect(label).toBeGreaterThanOrEqual(0)
+      expect(usage[label + 1]!.text()).toBe(display)
+    }
+  )
+
+  it.each([
     {
       amount: { CNY: '0' },
       status: 'COMPLETE',

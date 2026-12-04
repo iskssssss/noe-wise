@@ -22,6 +22,7 @@ import type { TrajectoryDetail } from '@skillforge/shared/observation/types'
 import BudgetTerminationNotice from '@skillforge/shared/observation/BudgetTerminationNotice.vue'
 import {
   formatObservationCosts,
+  observationCoverage,
   observationCostCoverage
 } from '@skillforge/shared/observation/presentation'
 import type { ChatHitlResponse } from '@skillforge/shared/types/chatCollaboration'
@@ -2175,7 +2176,10 @@ onBeforeUnmount(() => {
               trace.usage_summary.calls
             }}</ElDescriptionsItem>
             <ElDescriptionsItem label="Token">{{
-              trace.usage_summary.tokens ?? '未知'
+              trace.usage_summary.tokens ??
+              (trace.summary.coverage?.status === 'NO_CALLS'
+                ? observationCoverage(trace.summary.coverage.status)
+                : '未知')
             }}</ElDescriptionsItem>
             <ElDescriptionsItem label="费用">
               {{ costSummary }}
