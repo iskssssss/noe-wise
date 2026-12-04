@@ -168,14 +168,13 @@ function patchConfig(key: string, value: FieldValue) {
       >
         <ElOption v-for="value in field.enum_values" :key="value" :label="value" :value="value" />
       </ElSelect>
-      <ElInputNumber
+      <ElInput
         v-else-if="field.type === 'integer' || field.type === 'number'"
-        :model-value="typeof config[field.key] === 'number' ? Number(config[field.key]) : undefined"
+        :model-value="String(config[field.key] ?? '')"
         :disabled="disabled"
-        :precision="field.type === 'integer' ? 0 : undefined"
-        :min="field.min"
-        :max="field.max"
-        @update:model-value="patchConfig(field.key, $event ?? undefined)"
+        inputmode="decimal"
+        :aria-label="'安装参数 ' + (field.label || field.key)"
+        @update:model-value="patchConfig(field.key, $event)"
       />
       <ElInput
         v-else

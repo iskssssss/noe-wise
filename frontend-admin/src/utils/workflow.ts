@@ -7,6 +7,7 @@
  */
 
 import { adminZhCN, formatAdminMessage } from '../i18n/zh-CN'
+import { parseTestNumber } from './testNumbers'
 
 const BUILDER_TEXT = adminZhCN.components.builder
 const WORKFLOW_VALIDATION_TEXT = BUILDER_TEXT.validation
@@ -2049,11 +2050,19 @@ export function workflowConfigFields(text: string): WorkflowConfigField[] {
 
 export function workflowInstallationConfig(
   fields: WorkflowConfigField[],
-  values: Record<string, unknown>
+  values: Record<string, unknown>,
+  options: { fromForm?: boolean } = {}
 ): Record<string, unknown> {
   const config: Record<string, unknown> = {}
   for (const field of fields) {
-    const value = values[field.key] ?? field.default
+    let value = values[field.key] ?? field.default
+    const numeric = field.type === 'integer' || field.type === 'number'
+    if (options.fromForm && numeric && typeof value === 'string') {
+      const literal = value.trim()
+      value = literal
+        ? parseTestNumber(literal, `安装参数 ${field.label || field.key}`)
+        : field.default
+    }
     if (
       value === undefined ||
       value === null ||
@@ -2068,7 +2077,7 @@ export function workflowInstallationConfig(
       throw new Error(`安装参数 ${field.key} 不能为空白`)
     if (field.type === 'boolean' && typeof value !== 'boolean')
       throw new Error(`安装参数 ${field.key} 必须为布尔值`)
-    if (['integer', 'number'].includes(field.type)) {
+    if (numeric) {
       if (
         typeof value !== 'number' ||
         !Number.isFinite(value) ||

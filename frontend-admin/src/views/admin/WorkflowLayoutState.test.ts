@@ -1922,6 +1922,7 @@ describe('工作流布局保存与恢复', () => {
           ],
           config_schema: [
             { key: 'count', type: 'integer', required: true, default: 2 },
+            { key: 'threshold', type: 'number', label: '复核金额' },
             { key: 'enabled', type: 'boolean', default: false },
             { key: 'note', type: 'textarea' }
           ]
@@ -1978,6 +1979,21 @@ describe('工作流布局保存与恢复', () => {
         .findAllComponents(ElSelect)
         .find((select) => select.props('placeholder') === '选择工具部署')
     ).toBeUndefined()
+    const threshold = wrapper
+      .findAllComponents(ElInput)
+      .find((input) => input.find('input[aria-label="安装参数 复核金额"]').exists())!
+      .get<HTMLInputElement>('input')
+    const original = '999.9999999999999999'
+    await threshold.setValue(original)
+    await wrapper
+      .findAllComponents(ElButton)
+      .filter((button) => button.text() === '安装')
+      .at(-1)!
+      .trigger('click')
+    await flushPromises()
+    expect(mocks.install).not.toHaveBeenCalled()
+    expect(threshold.element.value).toBe(original)
+    await threshold.setValue('999.99')
     await wrapper
       .findAllComponents(ElButton)
       .filter((button) => button.text() === '安装')
@@ -1998,7 +2014,7 @@ describe('工作流布局保存与恢复', () => {
         workflows: [],
         agents: []
       },
-      { count: 2, enabled: false },
+      { count: 2, threshold: 999.99, enabled: false },
       ''
     )
     expect(wrapper.text()).toContain('已安装实例 instance-9')

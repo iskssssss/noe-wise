@@ -812,6 +812,27 @@ describe('原测试消息历史按需续页', () => {
 })
 
 describe('真实Workflow测试面板边界', () => {
+  it('测试安装参数保留无法精确提交的金额，修正前不创建或运行测试', async () => {
+    const value = options()
+    value.configSchema = [{ key: 'threshold', type: 'number', label: '复核金额', required: true }]
+    mocks.options.mockResolvedValue(value)
+    render()
+    await flushPromises()
+    const input = dom().get<HTMLInputElement>('input[aria-label="安装参数 复核金额"]')
+    const original = '999.9999999999999999'
+    await input.setValue(original)
+    await input.trigger('blur')
+    await dom().get('form').trigger('submit')
+    await flushPromises()
+    expect(mocks.create).not.toHaveBeenCalled()
+    expect(mocks.submit).not.toHaveBeenCalled()
+    await vi.waitFor(() => expect(dom().text()).toContain('复核金额无法精确提交'))
+    expect(input.element.value).toBe(original)
+    await input.setValue('999.99')
+    await dom().get('form').trigger('submit')
+    await flushPromises()
+    expect(mocks.create.mock.calls[0]![0].config).toEqual({ threshold: 999.99 })
+  })
   it('测试参数显示数值范围且保留默认值', async () => {
     const wrapper = render()
     await flushPromises()

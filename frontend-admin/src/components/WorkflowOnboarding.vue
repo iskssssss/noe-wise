@@ -741,7 +741,10 @@ async function submit() {
       expected_definition_version_id: expectedDefinition.value,
       mode: mode.value!,
       expected_installation_revision: revision,
-      config: mode.value === 'REUSE' ? {} : workflowInstallationConfig(fields.value, config.value),
+      config:
+        mode.value === 'REUSE'
+          ? {}
+          : workflowInstallationConfig(fields.value, config.value, { fromForm: true }),
       custom_prompt: mode.value === 'REUSE' ? '' : customPrompt.value,
       bindings:
         mode.value === 'REUSE' ? { capabilities: [], workflows: [], agents: [] } : await bindings(),

@@ -614,7 +614,10 @@ describe('智能体内工作流接入', () => {
               version_constraint: '*'
             }
           ],
-          config_schema: [{ key: 'note', type: 'string', label: '说明' }]
+          config_schema: [
+            { key: 'note', type: 'string', label: '说明' },
+            { key: 'threshold', type: 'number', label: '复核金额' }
+          ]
         }
       }
     })
@@ -670,11 +673,19 @@ describe('智能体内工作流接入', () => {
       mount_id: 'm',
       mount_revision: 1
     }))
+    const threshold = wrapper.get<HTMLInputElement>('input[aria-label="安装参数 复核金额"]')
+    const original = '999.9999999999999999'
+    await threshold.setValue(original)
+    await button(wrapper, '接入智能体').trigger('click')
+    await flushPromises()
+    expect(mocks.submit).not.toHaveBeenCalled()
+    expect(threshold.element.value).toBe(original)
+    await threshold.setValue('999.99')
     await button(wrapper, '接入智能体').trigger('click')
     await flushPromises()
     expect(mocks.submit).toHaveBeenCalledWith(
       expect.objectContaining({
-        config: { note: '保留配置' },
+        config: { note: '保留配置', threshold: 999.99 },
         bindings: expect.objectContaining({
           capabilities: [expect.objectContaining({ tool_deployment_id: 'only' })]
         })

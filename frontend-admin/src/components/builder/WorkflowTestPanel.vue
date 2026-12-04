@@ -504,9 +504,6 @@ function setUserInput(value: string) {
   userInput.value = value
   userInputEdited.value = true
 }
-function numberValue(value: unknown) {
-  return typeof value === 'number' ? value : undefined
-}
 function selectValue(value: unknown) {
   return typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean'
     ? value
@@ -601,6 +598,7 @@ watch(
   [
     userInput,
     parameters,
+    config,
     parameterJson,
     useJson,
     sourceKey,
@@ -994,11 +992,17 @@ function buildTestInput() {
       }
     ]
   })
+  let installationConfig: Record<string, unknown>
+  try {
+    installationConfig = workflowInstallationConfig(configFields.value, config, { fromForm: true })
+  } catch (reason) {
+    return rejectInput('config', errorText(reason, '无法读取测试安装参数'))
+  }
   const input = {
     requestId: crypto.randomUUID(),
     workflowId: props.workflowId,
     source: source.value,
-    config: workflowInstallationConfig(configFields.value, config),
+    config: installationConfig,
     bindings: { capabilities, workflows: [], agents: [] },
     userInput: userInput.value,
     parameters: parametersValue,
@@ -1971,8 +1975,15 @@ onBeforeUnmount(() => {
                 </ElFormItem>
               </template>
             </section>
-            <section v-if="configFields.length" aria-label="测试安装参数">
+            <section
+              v-if="configFields.length"
+              aria-label="测试安装参数"
+              :data-test-input-error="inputError?.field === 'config'"
+            >
               <h3>安装参数</h3>
+              <p v-if="inputError?.field === 'config'" class="test-warning" role="alert">
+                {{ inputError.message }}
+              </p>
               <ElFormItem
                 v-for="field in configFields"
                 :key="field.key"
@@ -1996,14 +2007,12 @@ onBeforeUnmount(() => {
                     :label="typeof value === 'boolean' ? (value ? '是' : '否') : value"
                   />
                 </ElSelect>
-                <ElInputNumber
+                <ElInput
                   v-else-if="['integer', 'number'].includes(field.type)"
-                  :model-value="numberValue(config[field.key])"
-                  :min="field.min"
-                  :max="field.max"
-                  :precision="field.type === 'integer' ? 0 : undefined"
+                  :model-value="textValue(config[field.key])"
+                  inputmode="decimal"
                   :aria-label="'安装参数 ' + (field.label || field.key)"
-                  @update:model-value="config[field.key] = $event ?? undefined"
+                  @update:model-value="config[field.key] = $event"
                 />
                 <ElInput
                   v-else

@@ -2657,7 +2657,9 @@ async function install() {
           ...(s.type === 'knowledge_source' ? { knowledge_revision: knowledgeRevision } : {})
         }
       })
-    const config = workflowInstallationConfig(installConfigFields.value, installConfig.value)
+    const config = workflowInstallationConfig(installConfigFields.value, installConfig.value, {
+      fromForm: true
+    })
     if (
       existingInstallation.value &&
       !(await confirm({
