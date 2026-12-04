@@ -462,6 +462,7 @@ function activateForm() {
         userInput: userInput.value,
         edited: userInputEdited.value,
         parameters,
+        unsetParameters: Object.keys(parameters).filter((key) => parameters[key] === undefined),
         parameterJson: parameterJson.value,
         parameterJsonEdited: parameterJsonEdited.value,
         config,
@@ -481,6 +482,7 @@ function activateForm() {
         userInput: string
         edited: boolean
         parameters: Record<string, unknown>
+        unsetParameters: string[]
         parameterJson: string
         parameterJsonEdited: boolean
         config: Record<string, unknown>
@@ -494,6 +496,7 @@ function activateForm() {
   userInput.value = draft?.userInput ?? ''
   userInputEdited.value = draft?.edited ?? false
   Object.assign(parameters, draft?.parameters)
+  for (const key of draft?.unsetParameters ?? []) parameters[key] = undefined
   Object.assign(config, draft?.config)
   Object.assign(selections, draft?.selections)
   Object.assign(invalidatedSlots, draft?.invalidatedSlots)
@@ -521,7 +524,9 @@ function textValue(value: unknown) {
   return typeof value === 'string' || typeof value === 'number' ? value : ''
 }
 function formParameters() {
-  const result = { ...parameters }
+  const result = Object.fromEntries(
+    Object.entries(parameters).filter(([, value]) => value !== undefined)
+  )
   for (const field of inputFields.value ?? []) {
     const raw = result[field.key]
     if (field.choices || !['number', 'integer'].includes(field.type) || typeof raw !== 'string')
@@ -576,7 +581,9 @@ function toggleJson(value: boolean) {
         )
           throw Error(`参数“${field?.label ?? key}”无法在表单中表示，请在 JSON 中调整后再切换`)
       }
-      Object.keys(parameters).forEach((key) => delete parameters[key])
+      // 保留当前字段中被 JSON 显式删除的键，选项重读时不再应用其默认值。
+      for (const key of Object.keys(parameters))
+        if (!Object.hasOwn(parsed, key)) parameters[key] = undefined
       Object.assign(parameters, parsed)
     } catch (reason) {
       rejectInput('json', errorText(reason, '无法读取测试参数'))
