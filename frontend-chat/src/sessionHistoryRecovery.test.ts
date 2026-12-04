@@ -45,11 +45,24 @@ beforeEach(() => {
       if (path.endsWith('/chat/agents'))
         return response({
           channel_id: 'channel',
-          items: [{ id: 'agent', name: '助手', is_default: true }]
+          items: [
+            { id: 'agent', name: '助手', is_default: true },
+            { id: 'archive', name: '档案助手', is_default: false }
+          ]
         })
       if (path.endsWith('/chat/client-profile'))
         return response({ end_user_id: '42', identity_token: 'synthetic-history-reader' })
-      if (path.endsWith('/chat/teams')) return response([])
+      if (path.endsWith('/chat/teams'))
+        return response([
+          {
+            id: 'legacy-team',
+            revision: 1,
+            name: '历史团队',
+            status: 'disabled',
+            primary_agent_id: 'agent',
+            members: [{ agent_id: 'agent' }]
+          }
+        ])
       if (path.endsWith('/chat/sessions'))
         return init.method === 'POST' ? response({ session_id: 'created' }) : list()
       if (path.endsWith('/chat/history'))
@@ -100,6 +113,50 @@ afterEach(() => {
 })
 const connect = () =>
   state.connect('http://localhost:8000', { mode: 'token', token: 'history-test-token' }, '访客')
+
+describe('连接时恢复原会话', () => {
+  it.each([
+    ['client', 'agent:agent', 'agentId=agent', 'original-session'],
+    ['client', 'agent:archive', 'agentId=archive', 'original-session'],
+    ['client', 'team:legacy-team', 'team_id=legacy-team', 'original-session'],
+    ['other-client', 'agent:archive', 'agentId=agent', ''],
+    ['client', 'agent:unavailable', 'agentId=agent', '']
+  ])(
+    '仅按当前访客可用的对象读取目录（%s / %s）',
+    async (clientRef, target, objectQuery, session) => {
+      localStorage.setItem(
+        'skillforge.chat.profile:http://localhost:8000:channel',
+        JSON.stringify({ client_ref: 'client', identity_token: 'fixture-identity' })
+      )
+      if (session) list = async () => failure('目录暂时不可用')
+      await state.connect(
+        'http://localhost:8000',
+        { mode: 'token', token: 'fixture-channel' },
+        '访客',
+        {
+          clientRef,
+          target,
+          session: 'original-session'
+        }
+      )
+      const reads = calls.filter(
+        ({ path, method }) => path.endsWith('/chat/sessions') && method === 'GET'
+      )
+      expect(reads.map(({ search }) => Object.fromEntries(new URLSearchParams(search)))).toEqual([
+        { end_user_id: '42', ...Object.fromEntries(new URLSearchParams(objectQuery)) }
+      ])
+      const historyReads = calls.filter(({ path }) => path.endsWith('/chat/history'))
+      expect(
+        historyReads.map(({ search }) => new URLSearchParams(search).get('session_id'))
+      ).toEqual(session ? [session] : [])
+      expect(state.sessionId.value).toBe(session)
+      expect(state.history.value.session_id).toBe(session)
+      expect(calls.some(({ path, method }) => path.endsWith('/chat') && method === 'POST')).toBe(
+        false
+      )
+    }
+  )
+})
 
 describe('重连后的会话历史分页', () => {
   it.each([29, 30, 31])('重连后可以找回离线期间的每条消息（新增 %i 条）', async (added) => {

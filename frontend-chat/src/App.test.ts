@@ -14,6 +14,7 @@ import { readFileSync } from 'node:fs'
 import type {
   Attachment,
   ChatInput,
+  Credentials,
   Media,
   Message,
   Pending,
@@ -26,6 +27,7 @@ import type {
   Work
 } from './protocol'
 import type { PastedTextAttachment } from './pastedText'
+import type { ChatSelection } from './session'
 const holder = vi.hoisted(() => ({ state: undefined as unknown as ReturnType<typeof createState> }))
 vi.mock('./session', () => ({ useConversation: () => holder.state }))
 const stylesheet = document.createElement('style')
@@ -178,7 +180,14 @@ function createState() {
     newSession: vi.fn(),
     changeTarget: vi.fn(),
     disconnect: vi.fn(),
-    connect: vi.fn(async () => {}),
+    connect: vi.fn<
+      (
+        address: string,
+        credentials: Credentials,
+        name: string,
+        saved?: ChatSelection
+      ) => Promise<void>
+    >(async () => {}),
     fail: vi.fn()
   })
 }
@@ -304,14 +313,10 @@ describe('对话任务入口与单一侧栏', () => {
   it.each(['token', 'hmac'])('从断开状态恢复 %s 凭据后自动打开原会话', async (mode) => {
     const connectedClient = holder.state.client
     Object.assign(holder.state, { client: undefined })
-    holder.state.connect.mockImplementation(async () => {
+    holder.state.connect.mockImplementation(async (_address, _credentials, _name, saved) => {
       holder.state.client = connectedClient
-    })
-    holder.state.changeTarget.mockImplementation((target: string) => {
-      holder.state.target = target
-    })
-    holder.state.openSession.mockImplementation((session: string) => {
-      holder.state.sessionId = session
+      holder.state.target = saved!.target
+      holder.state.sessionId = saved!.session!
     })
     sessionStorage.setItem(
       'skillforge.chat.connection',
@@ -349,9 +354,10 @@ describe('对话任务入口与单一侧栏', () => {
         mode === 'token'
           ? { mode: 'token', token: 'test-token' }
           : { mode: 'hmac', apiKey: 'test-key', secret: 'test-secret' },
-        '巡检'
+        '巡检',
+        { clientRef: 'c', target: 'agent:a', session: 'original-session' }
       )
-      expect(holder.state.openSession).toHaveBeenCalledWith('original-session')
+      expect(holder.state.sessionId).toBe('original-session')
       expect(wrapper.find('.connect-card').exists()).toBe(false)
       expect(holder.state.submit).not.toHaveBeenCalled()
     } finally {
@@ -1883,6 +1889,8 @@ describe('会话输入控件', () => {
   })
 
   it.each([true, false])('重载恢复停用团队的原会话并只读，目录包含会话：%s', async (listed) => {
+    const connectedClient = holder.state.client
+    Object.assign(holder.state, { client: undefined })
     holder.state.teams = [
       {
         id: 'team-disabled',
@@ -1895,11 +1903,10 @@ describe('会话输入控件', () => {
       }
     ]
     holder.state.sessions = listed ? [{ session_id: 'original-session', message_count: 2 }] : []
-    holder.state.changeTarget.mockImplementation((target: string) => {
-      holder.state.target = target
-    })
-    holder.state.openSession.mockImplementation((session: string) => {
-      holder.state.sessionId = session
+    holder.state.connect.mockImplementation(async (_address, _credentials, _name, saved) => {
+      holder.state.client = connectedClient
+      holder.state.target = saved!.target
+      holder.state.sessionId = saved!.session!
     })
     sessionStorage.setItem(
       'skillforge.chat.connection',
@@ -1923,8 +1930,11 @@ describe('会话输入控件', () => {
       global: { stubs: { TeamManager: true, ConversationTools: true } }
     })
     await flushPromises()
-    expect(holder.state.changeTarget).toHaveBeenCalledWith('team:team-disabled')
-    expect(holder.state.openSession).toHaveBeenCalledWith('original-session')
+    expect(holder.state.connect.mock.lastCall?.[3]).toEqual({
+      clientRef: 'c',
+      target: 'team:team-disabled',
+      session: 'original-session'
+    })
     expect(holder.state.sessionId).toBe('original-session')
     expect(wrapper.text()).toContain('当前团队已停用，仅可查看历史')
     expect(wrapper.get('button[aria-label="发送消息"]').attributes('disabled')).toBeDefined()
@@ -1941,6 +1951,7 @@ describe('会话输入控件', () => {
   })
 
   it.each(['', null, 42])('刷新时不以无效的持久会话标识 %s 发起读取', async (session) => {
+    Object.assign(holder.state, { client: undefined })
     sessionStorage.setItem(
       'skillforge.chat.connection',
       JSON.stringify({ address: 'http://localhost', mode: 'token', token: 'test', name: '测试' })
@@ -1954,8 +1965,11 @@ describe('会话输入控件', () => {
       global: { stubs: { TeamManager: true, ConversationTools: true } }
     })
     await flushPromises()
-    expect(holder.state.changeTarget).toHaveBeenCalledWith('agent:a')
-    expect(holder.state.openSession).not.toHaveBeenCalled()
+    expect(holder.state.connect.mock.lastCall?.[3]).toEqual({
+      clientRef: 'c',
+      target: 'agent:a',
+      session: undefined
+    })
     expect(holder.state.ensureSession).not.toHaveBeenCalled()
     expect(holder.state.submit).not.toHaveBeenCalled()
     wrapper.unmount()

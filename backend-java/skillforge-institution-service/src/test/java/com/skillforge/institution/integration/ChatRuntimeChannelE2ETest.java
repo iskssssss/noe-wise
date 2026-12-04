@@ -732,13 +732,17 @@ class ChatRuntimeChannelE2ETest extends AbstractIntegrationTest {
         Path root = KnowledgeBrowserServer.repoRoot();
         Path evidence = Path.of("build", "runtime-e2e", "directory-browser-" + runId).toAbsolutePath();
         Files.createDirectories(evidence);
+        String directoryMessageSql = "SELECT message_id,role,content FROM nw_chat_messages WHERE tenant_id=?::bigint AND session_id=? ORDER BY id";
+        var originalMessages = queryRows(jdbc, tenantId, directoryMessageSql, tenantId, directorySession);
+        assertEquals(1, originalMessages.size());
         ProcessBuilder command = new ProcessBuilder(KnowledgeBrowserServer.nodeExecutable(),
                 root.resolve("frontend-chat/e2e/session-directory-browser.mjs").toString());
         command.directory(root.toFile()); command.redirectErrorStream(true);
         Path log = evidence.resolve("browser.log"); command.redirectOutput(log.toFile());
         command.environment().put("DIRECTORY_FIXTURE", objectMapper.writeValueAsString(Map.of(
                 "backend", baseUrl(), "token", channelToken, "identity", identity,
-                "clientRef", clientRef, "channel", Long.toString(channel), "session", directorySession)));
+                "clientRef", clientRef, "channel", Long.toString(channel), "session", directorySession,
+                "evidence", evidence.toString())));
         Process process = command.start();
         try (var owned = new KnowledgeBrowserProcesses(process.toHandle())) {
             long deadline = System.nanoTime() + TimeUnit.MINUTES.toNanos(3);
@@ -748,6 +752,14 @@ class ChatRuntimeChannelE2ETest extends AbstractIntegrationTest {
             assertFalse(process.isAlive(), "browser_timeout: " + evidence);
             assertEquals(0, process.exitValue(), "browser_failed: " + evidence + "\n" + Files.readString(log));
         }
+        assertEquals(originalMessages, queryRows(jdbc, tenantId, directoryMessageSql, tenantId, directorySession));
+        var directoryRuns = queryRows(jdbc, tenantId,
+                "SELECT run_id FROM agent_runtime_execution_runs WHERE tenant_id=? AND session_id=?", tenantId, directorySession);
+        assertTrue(directoryRuns.isEmpty());
+        assertEquals(0, provider.requestCount());
+        Files.writeString(evidence.resolve("restored-runtime.json"), objectMapper.writerWithDefaultPrettyPrinter()
+                .writeValueAsString(Map.of("sessionId", directorySession, "messages", originalMessages,
+                        "runs", directoryRuns, "providerCalls", provider.requestCount())));
         var createdSecond = httpClient.send(sessionRequest, HttpResponse.BodyHandlers.ofString());
         assertEquals(200, createdSecond.statusCode(), createdSecond.body());
         String secondSession = objectMapper.readTree(createdSecond.body()).path("data").path("session_id").asText();

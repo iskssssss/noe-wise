@@ -45,6 +45,11 @@ export interface ConfirmedUpload {
   file: File
   value: Attachment | Media
 }
+export interface ChatSelection {
+  clientRef: string
+  target: string
+  session?: string
+}
 export function useConversation() {
   const client = shallowRef<Client>(),
     agents = ref<Agent[]>([]),
@@ -611,7 +616,12 @@ export function useConversation() {
     targetsLoading.value = false
     targetsError.value = ''
   }
-  async function connect(address: string, credentials: Credentials, name: string) {
+  async function connect(
+    address: string,
+    credentials: Credentials,
+    name: string,
+    saved?: ChatSelection
+  ) {
     disconnect()
     const version = identity
     connecting.value = true
@@ -685,6 +695,17 @@ export function useConversation() {
               : '对话对象读取失败，请检查网络后重新读取。'
           targetsError.value = error.value
         }
+      }
+      if (version !== identity) return
+      if (
+        saved?.clientRef === profile &&
+        (catalog.items.some((item) => `agent:${item.id}` === saved.target) ||
+          teams.value.some((item) => `team:${item.id}` === saved.target))
+      ) {
+        await changeTarget(saved.target)
+        // 目录读取失败时仍可由历史接口核验原会话。
+        if (version === identity && saved.session) await openSession(saved.session)
+        return
       }
       const first = catalog.items.find((item) => item.is_default) ?? catalog.items[0]
       if (first) await changeTarget(`agent:${first.id}`)

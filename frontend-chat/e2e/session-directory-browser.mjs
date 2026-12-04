@@ -1,6 +1,8 @@
 /* global process */
 import assert from 'node:assert/strict'
+import { writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
+import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createServer } from 'vite'
 
@@ -91,6 +93,12 @@ try {
     })
   await expect(current).toHaveCount(1)
   await expect(session).toHaveAttribute('aria-current', 'true')
+  const restoredDirectoryReads = []
+  page.on('request', (request) => {
+    const url = new URL(request.url())
+    if (url.pathname === '/api/v1/chat/sessions' && request.method() === 'GET')
+      restoredDirectoryReads.push(url.search)
+  })
   const restored = page.waitForResponse(
     (response) =>
       new URL(response.url()).pathname === '/api/v1/chat/history' &&
@@ -107,7 +115,37 @@ try {
   await expect(current).toHaveCount(0)
   await search.fill('')
   await expect(session).toHaveAttribute('aria-current', 'true')
-  await expect(page.getByText('预约复查 目录验收问题').first()).toBeVisible()
+  await expect(page.getByRole('region', { name: '会话消息' })).toContainText(
+    '预约复查 目录验收问题'
+  )
+  const restoredHistory = (await response.json()).data
+  assert.equal(restoredHistory.session_id, fixture.session)
+  if (fixture.evidence) {
+    await page.screenshot({
+      path: join(fixture.evidence, 'restored-directory.png'),
+      animations: 'disabled'
+    })
+    await page.getByRole('button', { name: '收起会话导航' }).click()
+    await expect(history).toBeHidden()
+    await page.screenshot({
+      path: join(fixture.evidence, 'restored-conversation.png'),
+      animations: 'disabled'
+    })
+    await writeFile(
+      join(fixture.evidence, 'restored-directory.json'),
+      JSON.stringify(
+        {
+          sessionId: fixture.session,
+          history: restoredHistory,
+          directoryReads: restoredDirectoryReads,
+          chatSubmissions: chats
+        },
+        null,
+        2
+      )
+    )
+  }
+  assert.equal(restoredDirectoryReads.length, 1)
   assert.deepEqual(chats, [])
   assert.deepEqual(errors, [])
   process.stdout.write(

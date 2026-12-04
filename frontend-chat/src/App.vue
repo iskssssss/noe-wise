@@ -36,7 +36,7 @@ import {
   type FormRules
 } from './ui/controls'
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch, useId } from 'vue'
-import { useConversation } from './session'
+import { useConversation, type ChatSelection } from './session'
 import { command } from './commands'
 import { query, RequestError } from './client'
 import type {
@@ -611,7 +611,7 @@ function commandKey(event: Event | KeyboardEvent) {
   }
 }
 
-async function connect() {
+async function connect(selection?: ChatSelection) {
   if (c.connecting || !(await validateForm(connectionRef.value))) return
   if (c.connecting) return
   const snapshot = { ...settings }
@@ -620,7 +620,8 @@ async function connect() {
     snapshot.mode === 'token'
       ? { mode: 'token', token: snapshot.token.trim() }
       : { mode: 'hmac', apiKey: snapshot.apiKey.trim(), secret: snapshot.secret },
-    snapshot.name
+    snapshot.name,
+    selection
   )
   if (c.client) {
     try {
@@ -641,27 +642,29 @@ async function disconnect() {
 }
 onMounted(async () => {
   try {
-    const saved = sessionStorage.getItem('skillforge.chat.connection'),
-      selection = sessionStorage.getItem('skillforge.chat.selection')
+    const saved = sessionStorage.getItem('skillforge.chat.connection')
     if (!saved) return
     const value = JSON.parse(saved)
     if (!value || typeof value.address !== 'string' || !['token', 'hmac'].includes(value.mode))
       return
+    let selection: ChatSelection | undefined
+    try {
+      const stored = JSON.parse(
+        sessionStorage.getItem('skillforge.chat.selection') ?? 'null'
+      ) as Partial<ChatSelection> | null
+      if (typeof stored?.clientRef === 'string' && typeof stored.target === 'string')
+        selection = {
+          clientRef: stored.clientRef,
+          target: stored.target,
+          session: typeof stored.session === 'string' && stored.session ? stored.session : undefined
+        }
+    } catch {
+      // 损坏的选择记录不影响重连。
+    }
     Object.assign(settings, value)
     // 先挂载已保存认证方式的字段，再校验，避免 API 凭据被旧令牌必填规则拦截。
     await nextTick()
-    await connect()
-    if (!c.client || !selection) return
-    const selected = JSON.parse(selection)
-    if (selected.clientRef !== c.clientRef) return
-    const allowed =
-      c.agents.some((item) => `agent:${item.id}` === selected.target) ||
-      c.teams.some((item) => `team:${item.id}` === selected.target)
-    if (!allowed) return
-    await c.changeTarget(selected.target)
-    // 导航目录失败不阻断精确会话恢复；历史接口负责核验当前访问权限。
-    if (typeof selected.session === 'string' && selected.session.length > 0)
-      await c.openSession(selected.session)
+    await connect(selection)
   } catch (error) {
     c.fail(error)
   }
@@ -932,7 +935,7 @@ const formTipId = useId()
       :disabled="c.connecting"
       label-position="top"
       class="connect-card"
-      @submit.prevent="connect"
+      @submit.prevent="connect()"
       ><header class="connect-heading">
         <div class="brand-mark" aria-hidden="true">灵</div>
         <h1>灵知 · 智能对话</h1>
