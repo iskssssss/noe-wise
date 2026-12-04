@@ -142,18 +142,21 @@ public final class WorkflowDefinitionContract {
         }
     }
 
-    public static final class MenuActionsRejected extends IllegalArgumentException {
+    public static final class NodeRouteRejected extends IllegalArgumentException {
         private final String nodeId;
         private final int nodeIndex;
+        private final String field;
 
-        MenuActionsRejected(String nodeId, int nodeIndex, String message) {
-            super("菜单 " + nodeId + "：" + message);
+        NodeRouteRejected(String nodeId, int nodeIndex, String field, String message) {
+            super(message);
             this.nodeId = nodeId;
             this.nodeIndex = nodeIndex;
+            this.field = field;
         }
 
         public String nodeId() { return nodeId; }
         public int nodeIndex() { return nodeIndex; }
+        public String field() { return field; }
     }
 
     static boolean isHumanResponseDestination(String target) {
@@ -174,6 +177,7 @@ public final class WorkflowDefinitionContract {
             var node = object(nodes.get(index), "node");
             String type = text(node, "type");
             if (type.equals("menu")) validateMenuActions(node, index, nodeIds);
+            if (node.get("on_error") != null) validateFailureRoute(node, index, nodeIds);
             if (type.equals("tool") && !tools.containsKey(text(node, "tool"))) throw invalid("tool 节点引用未声明工具");
             if (type.equals("knowledge_query")) {
                 var requirement = requirements.get(text(node, "requirement"));
@@ -209,29 +213,47 @@ public final class WorkflowDefinitionContract {
     private static void validateMenuActions(Map<String, Object> node, int nodeIndex, Set<String> nodeIds) {
         String nodeId = text(node, "id");
         if (!(node.get("actions") instanceof List<?> actions) || actions.isEmpty()) {
-            throw new MenuActionsRejected(nodeId, nodeIndex, "至少需要一个完整选项");
+            throw new NodeRouteRejected(nodeId, nodeIndex, "actions", "菜单 " + nodeId + "：至少需要一个完整选项");
         }
         Set<String> actionIds = new HashSet<>();
         for (int index = 0; index < actions.size(); index++) {
-            String option = "选项 " + (index + 1);
+            String option = "菜单 " + nodeId + "：选项 " + (index + 1);
             if (!(actions.get(index) instanceof Map<?, ?> action)) {
-                throw new MenuActionsRejected(nodeId, nodeIndex, option + "必须为对象");
+                throw new NodeRouteRejected(nodeId, nodeIndex, "actions", option + "必须为对象");
             }
             if (!(action.get("id") instanceof String id) || id.isBlank()) {
-                throw new MenuActionsRejected(nodeId, nodeIndex, option + "缺少标识");
+                throw new NodeRouteRejected(nodeId, nodeIndex, "actions", option + "缺少标识");
             }
             if (!(action.get("label") instanceof String label) || label.isBlank()) {
-                throw new MenuActionsRejected(nodeId, nodeIndex, option + "缺少标题");
+                throw new NodeRouteRejected(nodeId, nodeIndex, "actions", option + "缺少标题");
             }
             if (!(action.get("to") instanceof String target) || target.isBlank()) {
-                throw new MenuActionsRejected(nodeId, nodeIndex, option + "缺少目标节点");
+                throw new NodeRouteRejected(nodeId, nodeIndex, "actions", option + "缺少目标节点");
             }
             if (!actionIds.add(id)) {
-                throw new MenuActionsRejected(nodeId, nodeIndex, option + "标识重复：" + id);
+                throw new NodeRouteRejected(nodeId, nodeIndex, "actions", option + "标识重复：" + id);
             }
             if (!nodeIds.contains(target)) {
-                throw new MenuActionsRejected(nodeId, nodeIndex, option + "的目标节点不存在：" + target);
+                throw new NodeRouteRejected(nodeId, nodeIndex, "actions", option + "的目标节点不存在：" + target);
             }
+        }
+    }
+
+    private static void validateFailureRoute(Map<String, Object> node, int nodeIndex, Set<String> nodeIds) {
+        String nodeId = text(node, "id");
+        if (!(node.get("on_error") instanceof String policy)) {
+            throw new NodeRouteRejected(nodeId, nodeIndex, "on_error", "失败策略必须是文本");
+        }
+        if (policy.equals("fail") || policy.equals("message")) return;
+        if (!policy.startsWith("goto:")) {
+            throw new NodeRouteRejected(nodeId, nodeIndex, "on_error", "失败策略必须为 fail、message 或 goto:<节点标识>");
+        }
+        String target = policy.substring(5);
+        if (target.isBlank()) {
+            throw new NodeRouteRejected(nodeId, nodeIndex, "on_error", "请选择失败后跳转节点");
+        }
+        if (!nodeIds.contains(target)) {
+            throw new NodeRouteRejected(nodeId, nodeIndex, "on_error", "失败跳转目标不存在：" + target);
         }
     }
 

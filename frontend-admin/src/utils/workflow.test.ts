@@ -1298,6 +1298,25 @@ describe('validateWorkflow 新规则（menu / on_error）', () => {
       true
     )
   })
+
+  it('失败跳转需要目标节点，并允许恢复节点只由失败分支进入', () => {
+    const tool = node({ id: 'calc', type: 'tool', tool: 'x', onError: 'goto:' })
+    const nodes = [
+      node({ id: 'start', type: 'start' }),
+      tool,
+      node({ id: 'recovery', type: 'output', label: '恢复提示', message: '请检查输入' }),
+      node({ id: 'end', type: 'end' })
+    ]
+    const edges = [
+      { id: 'start-calc', source: 'start', target: 'calc' },
+      { id: 'calc-end', source: 'calc', target: 'end' }
+    ]
+    expect(validateWorkflow(nodes, edges)).toContainEqual(
+      expect.stringContaining('请选择失败后跳转节点')
+    )
+    tool.onError = 'goto:recovery'
+    expect(validateWorkflow(nodes, edges)).toEqual([])
+  })
 })
 
 describe('card 展示卡节点', () => {

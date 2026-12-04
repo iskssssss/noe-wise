@@ -1603,13 +1603,17 @@ export function nodeFieldIssues(
   }
 
   if (node.onError?.startsWith('goto:')) {
-    const target = node.onError.slice('goto:'.length).trim()
-    if (target && !ids.has(target)) {
+    const target = node.onError.slice('goto:'.length)
+    if (!target.trim()) {
+      push('onError', WORKFLOW_VALIDATION_TEXT.onErrorTargetRequired)
+    } else if (!ids.has(target)) {
       push(
         'onError',
         formatAdminMessage(WORKFLOW_VALIDATION_TEXT.onErrorTargetNotFound, { target })
       )
     }
+  } else if (node.onError && node.onError !== 'fail' && node.onError !== 'message') {
+    push('onError', WORKFLOW_VALIDATION_TEXT.onErrorInvalid)
   }
 
   validateNodeVarRefs(node, allNodes, meta).forEach((m) => push('vars', m))
@@ -1672,15 +1676,22 @@ export function validateWorkflow(
     connected.add(e.source)
     connected.add(e.target)
   })
-  nodes
-    .filter((node) => node.type === 'menu')
-    .forEach((node) => {
+  nodes.forEach((node) => {
+    if (node.type === 'menu') {
       node.menuActions.forEach((action) => {
         if (!action.to) return
         connected.add(node.id)
         connected.add(action.to)
       })
-    })
+    }
+    if (node.onError?.startsWith('goto:')) {
+      const target = node.onError.slice('goto:'.length)
+      if (ids.has(target)) {
+        connected.add(node.id)
+        connected.add(target)
+      }
+    }
+  })
   // 注：不做有向环检测——条件重试/确认回退等合法回边会被误报为死循环，
   // 且后端 validateWorkflowRules 无环校验（两端对齐，避免同一边界前后端矛盾，D7 缺陷）
   // start/end 结构性节点豁免「未连接」检查：start 允许无入边、end 允许无出边

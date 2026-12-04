@@ -44,9 +44,10 @@ public class WorkflowDraftValidator {
         }
         try {
             WorkflowDefinitionContract.validate(definition);
-        } catch (WorkflowDefinitionContract.MenuActionsRejected rejected) {
-            problems.add(error("WF_MENU_ACTION", "node:" + rejected.nodeId(),
-                    "nodes[" + rejected.nodeIndex() + "].actions", rejected.getMessage()));
+        } catch (WorkflowDefinitionContract.NodeRouteRejected rejected) {
+            String code = "actions".equals(rejected.field()) ? "WF_MENU_ACTION" : "WF_NODE_ERROR_ROUTE";
+            problems.add(error(code, "node:" + rejected.nodeId(),
+                    "nodes[" + rejected.nodeIndex() + "]." + rejected.field(), rejected.getMessage()));
         } catch (IllegalArgumentException rejected) {
             problems.add(error("WF_CAPABILITY_BINDING_CONTRACT", "workflow", "meta.capability_requirements", rejected.getMessage()));
         }

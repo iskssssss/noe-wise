@@ -30,16 +30,33 @@ class WorkflowDefinitionContractTest {
                 Map.of("id", "approve", "label", "复核", "to", "end"),
                 Map.of("id", "review", "label", "", "to", "end"),
                 Map.of("label", "复核", "to", "end"))) {
-            var rejected = assertThrows(WorkflowDefinitionContract.MenuActionsRejected.class,
+            var rejected = assertThrows(WorkflowDefinitionContract.NodeRouteRejected.class,
                     () -> WorkflowDefinitionContract.validate(Map.of("nodes", List.of(
                             end, Map.of("id", "choose", "type", "menu", "actions", List.of(first, invalid))))));
             assertEquals("choose", rejected.nodeId());
             assertEquals(1, rejected.nodeIndex());
             assertTrue(rejected.getMessage().contains("选项 2"));
         }
-        assertThrows(WorkflowDefinitionContract.MenuActionsRejected.class,
+        assertThrows(WorkflowDefinitionContract.NodeRouteRejected.class,
                 () -> WorkflowDefinitionContract.validate(Map.of("nodes",
                         List.of(Map.of("id", "choose", "type", "menu", "actions", List.of()), end))));
+    }
+
+    @Test
+    void rejectsInvalidFailurePolicyAndRequiresAnExactRecoveryTarget() {
+        var recovery = Map.of("id", "review", "type", "output");
+        for (String policy : List.of("fail", "message", "goto:review")) {
+            WorkflowDefinitionContract.validate(Map.of("nodes", List.of(
+                    Map.of("id", "model", "type", "llm", "on_error", policy), recovery)));
+        }
+        for (Object policy : List.of("", "goto:", "goto: ", "goto:removed", "goto:review ", "continue", true)) {
+            var rejected = assertThrows(WorkflowDefinitionContract.NodeRouteRejected.class,
+                    () -> WorkflowDefinitionContract.validate(Map.of("nodes", List.of(
+                            recovery, Map.of("id", "model", "type", "llm", "on_error", policy)))));
+            assertEquals("model", rejected.nodeId());
+            assertEquals(1, rejected.nodeIndex());
+            assertEquals("on_error", rejected.field());
+        }
     }
 
 
