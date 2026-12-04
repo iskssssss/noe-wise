@@ -553,6 +553,24 @@ describe('parseWorkflowJson layout 恢复', () => {
   })
 })
 
+describe('赋值节点的显式空文本', () => {
+  it('读取和重新保存原始空字符串，保留 null 并省略未配置的来源', () => {
+    const parsed = parseWorkflowJson({
+      entry: 'clear',
+      nodes: [{ id: 'clear', type: 'assign', args: { note: '', nullable: null } }],
+      edges: []
+    })
+    const clear = parsed.nodes[0]!
+    expect(clear.assignPairs).toEqual([
+      { target: 'note', source: '""' },
+      { target: 'nullable', source: 'null' }
+    ])
+    clear.assignPairs.push({ target: 'unconfigured', source: '' })
+    const saved = workflowDefinition(parsed.nodes, parsed.edges)
+    expect((saved.nodes as { args: unknown }[])[0]!.args).toEqual({ note: '', nullable: null })
+  })
+})
+
 describe('validateWorkflow', () => {
   let nodes: BuilderNode[]
   let edges: BuilderEdge[]

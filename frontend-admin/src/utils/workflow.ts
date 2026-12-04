@@ -503,6 +503,11 @@ export function workflowDefinition(
   return definition
 }
 
+/** 编辑器用带引号的空文本区别于尚未配置的来源。 */
+function assignSourceText(source: unknown): string {
+  return source === '' ? '""' : String(source)
+}
+
 function definitionNode(node: BuilderNode): Record<string, unknown> {
   const result: Record<string, unknown> = {
     ...node.original,
@@ -566,7 +571,9 @@ function definitionNode(node: BuilderNode): Record<string, unknown> {
           ]
           return [
             pair.target,
-            original !== undefined && String(original) === pair.source ? original : pair.source
+            original !== undefined && assignSourceText(original) === pair.source
+              ? original
+              : pair.source
           ]
         })
       )
@@ -998,7 +1005,7 @@ export function parseWorkflowJson(definition: {
     } else if (node.type === 'assign' && args) {
       node.assignPairs = Object.entries(args).map(([target, source]) => ({
         target,
-        source: String(source)
+        source: assignSourceText(source)
       }))
     } else if (args && node.type !== 'parallel') {
       node.argsText = JSON.stringify(args, null, 2)
