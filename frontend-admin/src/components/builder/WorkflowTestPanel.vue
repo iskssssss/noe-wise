@@ -11,6 +11,7 @@ import CodeEditor from '@skillforge/shared/components/CodeEditor.vue'
 import { formatJsonText } from '@skillforge/shared/components/jsonFormatting'
 import MarkdownContent from '@skillforge/shared/components/MarkdownContent.vue'
 import ToolInputForm from '../ToolInputForm.vue'
+import { losesNumericPrecision, parseTestNumber } from '../../utils/testNumbers'
 import {
   api,
   authSessionKey,
@@ -514,22 +515,6 @@ function selectValue(value: unknown) {
 function textValue(value: unknown) {
   return typeof value === 'string' || typeof value === 'number' ? value : ''
 }
-function decimalIdentity(literal: string): string {
-  const [mantissa, exponent = '0'] = literal.toLowerCase().split('e')
-  const [integer, fraction = ''] = mantissa!.replace(/^-/, '').split('.')
-  const digits = (integer + fraction).replace(/^0+/, '')
-  if (!digits) return '0'
-  const significant = digits.replace(/0+$/, '')
-  const scale = Number(exponent) - fraction.length + digits.length - significant.length
-  return `${literal.startsWith('-') ? '-' : ''}${significant}e${scale}`
-}
-function losesNumericPrecision(literal: string, number: number) {
-  return (
-    !Number.isFinite(number) ||
-    (Number.isInteger(number) && !Number.isSafeInteger(number)) ||
-    decimalIdentity(literal) !== decimalIdentity(JSON.stringify(number))
-  )
-}
 function formParameters() {
   const result = { ...parameters }
   for (const field of inputFields.value ?? []) {
@@ -542,14 +527,14 @@ function formParameters() {
       continue
     }
     const target = 'parameter:' + field.key
-    if (!/^-?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(literal))
-      return rejectInput(target, `${field.label}必须是有效数值`)
-    const number = Number(literal)
-    if (losesNumericPrecision(literal, number))
-      return rejectInput(target, `${field.label}无法精确提交，请检查数值精度和范围`)
-    if (field.type === 'integer' && !Number.isInteger(number))
-      return rejectInput(target, `${field.label}必须是整数`)
-    result[field.key] = number
+    try {
+      const number = parseTestNumber(literal, field.label)
+      if (field.type === 'integer' && !Number.isInteger(number))
+        return rejectInput(target, `${field.label}必须是整数`)
+      result[field.key] = number
+    } catch (reason) {
+      return rejectInput(target, errorText(reason, '无法读取测试参数'))
+    }
   }
   return result
 }

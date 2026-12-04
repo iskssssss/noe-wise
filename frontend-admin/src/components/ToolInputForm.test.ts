@@ -1,6 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
-import { ElInputNumber } from 'element-plus'
 import ToolInputForm from './ToolInputForm.vue'
 import type { RuntimePendingInteraction } from '../api'
 const pending: RuntimePendingInteraction = {
@@ -102,9 +101,29 @@ describe('机构工具参数表单', () => {
     expect(wrapper.text()).toContain('默认值：0')
     wrapper.unmount()
   })
+  it.each(['999.9999999999999999', '1e-400', '9007199254740993'])(
+    '保留无法精确提交的工具参数 %s，修正后发送原数值',
+    async (literal) => {
+      const request = textRequest({ amount: { type: 'number', title: '金额' } }, ['amount'])
+      const wrapper = mount(ToolInputForm, { props: { pending: request, busy: false } })
+      const input = wrapper.get<HTMLInputElement>('input')
+      await input.setValue(literal)
+      await input.trigger('blur')
+      await wrapper.get('form').trigger('submit')
+      await flushPromises()
+      expect(wrapper.emitted('respond')).toBeUndefined()
+      await vi.waitFor(() => expect(wrapper.text()).toContain('金额无法精确提交'))
+      expect(input.element.value).toBe(literal)
+      await input.setValue('9.99990e2')
+      await wrapper.get('form').trigger('submit')
+      await flushPromises()
+      expect(response(wrapper).body).toEqual({ action: 'accept', content: { amount: 999.99 } })
+      wrapper.unmount()
+    }
+  )
   it('越界数值定位到具体字段，拒绝操作仍不发送表单草稿', async () => {
     const wrapper = mount(ToolInputForm, { props: { pending, busy: false } })
-    wrapper.getComponent(ElInputNumber).vm.$emit('update:modelValue', -1)
+    await wrapper.get('input').setValue('-1')
     await wrapper.get('form').trigger('submit')
     await flushPromises()
     expect(wrapper.emitted('respond')).toBeUndefined()

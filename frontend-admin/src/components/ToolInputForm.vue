@@ -31,14 +31,13 @@
               (typeof value === 'boolean' ? (value ? '是' : '否') : String(value))
             "
             :value="value as string | number | boolean" /></ElSelect
-        ><ElInputNumber
+        ><ElInput
           v-described-by="helpId(request.id, String(key))"
           v-else-if="field.type === 'number' || field.type === 'integer'"
           :aria-describedby="helpId(request.id, String(key))"
-          v-model="values[request.id]![key] as number | undefined"
-          :precision="field.type === 'integer' ? 0 : undefined"
-          :min="field.minimum"
-          :max="field.maximum"
+          :model-value="String(values[request.id]![key] ?? '')"
+          inputmode="decimal"
+          @update:model-value="values[request.id]![key] = $event"
         /><ElInput
           v-described-by="helpId(request.id, String(key))"
           v-else
@@ -80,6 +79,7 @@ import {
 } from '@skillforge/shared/components/chat/toolInputCard'
 import type { ChatHitlResponse } from '@skillforge/shared/types/chatCollaboration'
 import type { RuntimePendingInteraction } from '../api'
+import { losesNumericPrecision, parseTestNumber } from '../utils/testNumbers'
 const props = defineProps<{ pending: RuntimePendingInteraction; busy: boolean }>(),
   emit = defineEmits<{ respond: [response: ChatHitlResponse] }>(),
   card = computed(() => toolInputCardOf(props.pending.card)),
@@ -136,16 +136,19 @@ function fieldHelp(field: Field, mandatory: boolean) {
     ? `${help} 默认值：${String(field.default)}。`
     : help
 }
-function validateField(field: Field, value: string | number | boolean) {
+function validatedField(field: Field, value: string | number | boolean) {
   const label = field.title || '此项'
   if (field.enum && !field.enum.includes(value)) throw Error(`请从提供的选项中选择${label}`)
   if (field.type === 'number' || field.type === 'integer') {
+    if (typeof value === 'string' && !field.enum) value = parseTestNumber(value.trim(), label)
     if (
       typeof value !== 'number' ||
       !Number.isFinite(value) ||
       (field.type === 'integer' && !Number.isInteger(value))
     )
       throw Error(`${label}必须是${field.type === 'integer' ? '整数' : '数值'}`)
+    if (losesNumericPrecision(String(value), value))
+      throw Error(`${label}无法精确提交，请检查数值精度和范围`)
     if (
       (field.minimum !== undefined && value < field.minimum) ||
       (field.maximum !== undefined && value > field.maximum)
@@ -158,6 +161,7 @@ function validateField(field: Field, value: string | number | boolean) {
       (field.maxLength !== undefined && Array.from(value).length > field.maxLength))
   )
     throw Error(`${label}长度不符合要求`)
+  return value
 }
 function submit(action: 'accept' | 'decline') {
   if (props.busy) return
@@ -174,14 +178,13 @@ function submit(action: 'accept' | 'decline') {
             if (
               value === undefined ||
               value === null ||
-              (value === '' && field.type !== 'string')
+              (typeof value === 'string' && !value.trim() && field.type !== 'string')
             ) {
               if (required(request.requestedSchema, key))
                 throw Error(`请填写${field.title || '此项'}`)
               continue
             }
-            validateField(field, value)
-            content[request.id][key] = value
+            content[request.id][key] = validatedField(field, value)
           } catch (cause) {
             fieldErrors[request.id + ':' + key] =
               cause instanceof Error ? cause.message : '请检查此项'
