@@ -68,6 +68,7 @@ const taskInputAllowed = computed(
 const taskCancelAllowed = computed(
   () => editable.value && !!selected.value && !taskIsTerminal(selected.value)
 )
+const taskPending = computed(() => (detail.value ? detail.value.pending : selected.value?.pending))
 watch(busy, (value) => emit('busy', value))
 watch(text, (value) => emit('dirty', !!value.trim()))
 let abort = new AbortController(),
@@ -137,7 +138,8 @@ async function readDetail(request: { path: string; previous: typeof detail.value
   error.value = ''
   failedRead.value = undefined
   const token = ++epoch,
-    previous = request.previous
+    previous = request.previous,
+    pendingAtRead = selected.value?.pending
   try {
     const value = await props.client.json<NonNullable<typeof detail.value>>(
       request.path,
@@ -145,10 +147,17 @@ async function readDetail(request: { path: string; previous: typeof detail.value
       undefined,
       abort.signal
     )
-    if (token === epoch)
-      detail.value = previous
-        ? { ...value, processes: mergeProcesses(previous.processes, value.processes) }
-        : value
+    if (token === epoch) {
+      const latest = selected.value?.pending
+      const pendingChanged =
+        latest?.pending_id !== pendingAtRead?.pending_id ||
+        latest?.parameters_version !== pendingAtRead?.parameters_version
+      detail.value = {
+        ...value,
+        processes: previous ? mergeProcesses(previous.processes, value.processes) : value.processes,
+        pending: pendingChanged ? latest : value.pending
+      }
+    }
   } catch (cause) {
     if (token === epoch && !abort.signal.aborted) {
       failedRead.value = request
@@ -178,7 +187,7 @@ async function control(operation: string, task?: WorkTask) {
   }
   const token = epoch,
     submitted = text.value,
-    pending = detail.value?.pending ?? task?.pending ?? current.value.pending
+    pending = task ? taskPending.value : current.value.pending
   const pendingIdentity = [
     'approve_operation',
     'reject_operation',
@@ -378,9 +387,9 @@ defineExpose({ requestClose: closeDetail })
           <p v-for="limitation in result.limitations" :key="limitation">{{ limitation }}</p>
         </article>
         <template v-if="taskInputAllowed">
-          <p v-if="detail?.pending || selected.pending">
-            {{ (detail?.pending || selected.pending)?.prompt }}
-            <small>参数版本：{{ (detail?.pending || selected.pending)?.parameters_version }}</small>
+          <p v-if="taskPending">
+            {{ taskPending.prompt }}
+            <small>参数版本：{{ taskPending.parameters_version }}</small>
           </p>
           <label :for="'plan-input-' + current.work_id">补充要求或回答</label>
           <ChatInput
@@ -397,25 +406,23 @@ defineExpose({ requestClose: closeDetail })
             >提交补充</ChatButton
           >
           <ChatButton
-            v-if="(detail?.pending || selected.pending)?.kind === 'operation'"
+            v-if="taskPending?.kind === 'operation'"
             :disabled="busy || locked"
             @click="control('approve_operation', selected)"
             >批准操作</ChatButton
           >
           <ChatButton
-            v-if="(detail?.pending || selected.pending)?.kind === 'operation'"
+            v-if="taskPending?.kind === 'operation'"
             :disabled="busy || locked"
             @click="control('reject_operation', selected)"
             >拒绝操作</ChatButton
           >
           <ChatButton
-            v-else-if="detail?.pending || selected.pending"
+            v-else-if="taskPending"
             :disabled="busy || locked"
             @click="
               control(
-                (detail?.pending || selected.pending)?.kind === 'workflow'
-                  ? 'workflow_response'
-                  : 'reply_input',
+                taskPending.kind === 'workflow' ? 'workflow_response' : 'reply_input',
                 selected
               )
             "

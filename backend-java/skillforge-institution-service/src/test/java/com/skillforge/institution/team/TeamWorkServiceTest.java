@@ -41,6 +41,7 @@ import com.skillforge.runtime.api.port.RunIdentity;
 import com.skillforge.runtime.api.port.SessionLogPort;
 import com.skillforge.runtime.api.port.SessionOwner;
 import com.skillforge.runtime.session.SessionDelegationEngine;
+import com.skillforge.runtime.session.spi.ExecutionStore;
 import com.skillforge.runtime.session.spi.SessionDelegations;
 import java.time.Clock;
 import java.time.Instant;
@@ -123,6 +124,52 @@ class TeamWorkServiceTest {
         org.mockito.Mockito.clearInvocations(host,delegations);
         service.participatePlan(parent,binding,()->{service.ensureAccepted(work,execution);return null;});
         verifyNoInteractions(host,delegations);
+    }
+
+    @Test
+    void runningPrimaryStepCanAnswerItsOriginalRunWaitWithoutMemberResumePermit() {
+        var tenant = new TenantId("1");
+        var agent = new AgentId("7");
+        var owner = SessionOwner.user(new SessionRef(tenant, "plan-session"), agent, new EndUserId(9));
+        var parent = new RunRef(tenant, "parent-run");
+        for (var executor : DagPlan.ExecutorType.values()) {
+            boolean primary = executor == DagPlan.ExecutorType.PRIMARY;
+            var run = primary ? parent : new RunRef(tenant, "member-run");
+            var task = new DagPlan.Task("S1", "核对", primary ? agent : new AgentId("8"), executor,
+                    "核对数量", List.of(), Set.of("quantity"), Set.of());
+            var permit = new DagWork.Permit(2, Instant.now().plusSeconds(600));
+            var execution = new DagWork.Execution(new DagWork.Binding("admission", 1, task, run, Map.of()),
+                    DagWork.TaskStatus.RUNNING, Optional.of(permit), false, 0, Map.of(), "", Optional.empty());
+            var work = new DagWork(new DagWork.Key(owner, new InputId("original-input")), agent,
+                    2, DagWork.Status.ACTIVE, new DagPlan(1, false, List.of(task)), 0, 0,
+                    Map.of(task.id(), execution), Map.of(), new DagWork.Request("核对", Optional.empty(), parent, ""));
+            var works = mock(JdbcDagWorkPort.class);
+            when(works.read(work.key())).thenReturn(Optional.of(work));
+            var inputs = mock(TeamWorkInputs.class);
+            var bridge = mock(TeamRuntimeBridge.class);
+            var record = mock(ExecutionStore.Run.class);
+            when(record.phase()).thenReturn(ExecutionStore.Phase.WAITING);
+            when(bridge.fact(work, run)).thenReturn(Optional.of(record));
+            var service = new TeamWorkService(works, mock(TeamService.class), bridge,
+                    mock(TeamResultService.class), inputs, mock(ArtifactAccess.class), mock(TeamRecoveryMapper.class),
+                    hostJson(), Clock.systemUTC(), mock(AgentRunBindings.class), mock(SessionDelegationEngine.class),
+                    mock(SessionDelegations.Store.class), mock(SessionLogPort.class), mock(ExecutionStore.class),
+                    executionCodec(), planDependencies(), delegationHost(), mock(TeamWorkProjection.class));
+            var control = new TeamWorkInputs.Control("reply", task.id(), "reply_input", "27",
+                    null, "original-action:1", "15", "");
+            var receivedAt = Instant.EPOCH;
+            when(inputs.pending(work)).thenReturn(List.of(new TeamWorkInputs.Input(control, receivedAt, "ACCEPTED", "")));
+
+            service.control(work, control);
+
+            if (primary) {
+                verify(bridge).respond(work, parent, "reply", "reply", "original-action:1", "15", "27", receivedAt);
+                verify(inputs).applied(work, "reply", "已纳入对应工作或执行");
+            } else {
+                verify(bridge, org.mockito.Mockito.never()).respond(any(), any(), any(), any(), any(), any(), any(), any());
+                verify(inputs).rejected(work, "reply", "任务尚未取得恢复执行许可");
+            }
+        }
     }
 
     @Test

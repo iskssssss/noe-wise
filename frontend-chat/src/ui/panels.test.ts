@@ -369,6 +369,82 @@ describe('会话抽屉与请求隔离', () => {
     )
     wrapper.unmount()
   })
+  it.each(['replaced', 'consumed'] as const)('任务详情迟到时采用最新待办（%s）', async (state) => {
+    const pending = {
+      pending_id: 'pending:1',
+      parameters_version: '1',
+      prompt: '是否确认原采购数量',
+      kind: 'operation'
+    }
+    const task: Work['tasks'][number] = {
+      task_id: 'step-1',
+      task_kind: 'plan',
+      title: '核对采购数量',
+      agent_name: '采购助手',
+      run_id: 'r',
+      status: 'waiting',
+      details_access: 'available',
+      pending
+    }
+    const plan = { ...work('plan-1'), approval_required: false, tasks: [task] }
+    const latestPending = {
+      ...pending,
+      pending_id: 'pending:2',
+      parameters_version: '2',
+      prompt: '是否确认更新后的采购数量'
+    }
+    const latest = {
+      ...plan,
+      revision: 2,
+      tasks: [{ ...task, pending: state === 'replaced' ? latestPending : undefined }]
+    }
+    let respond!: (value: unknown) => void
+    const delayed = new Promise((resolve) => {
+      respond = resolve
+    })
+    const json = vi.fn(async (path: string) =>
+      path.startsWith('/chat/work/tasks/detail') ? delayed : latest
+    )
+    const wrapper = mount(TaskPlanCard, {
+      props: {
+        work: plan,
+        client: { json } as unknown as Client,
+        session: 's',
+        mode: 'detail',
+        view: 'steps'
+      }
+    })
+    try {
+      await wrapper.get('[data-task-id="step-1"]').trigger('click')
+      expect(json).toHaveBeenCalledOnce()
+      await wrapper.setProps({ work: latest })
+      respond({ processes: [], results: [], pending })
+      await flushPromises()
+      expect(wrapper.text()).not.toContain(pending.prompt)
+      const approve = wrapper.findAll('button').find((button) => button.text() === '批准操作')
+      if (state === 'consumed') {
+        expect(approve).toBeUndefined()
+        expect(json).toHaveBeenCalledOnce()
+        return
+      }
+      expect(wrapper.text()).toContain(latestPending.prompt)
+      expect(approve).toBeDefined()
+      await approve!.trigger('click')
+      expect(json).toHaveBeenLastCalledWith(
+        '/chat/work/controls',
+        'POST',
+        expect.objectContaining({
+          work_id: 'plan-1',
+          task_id: 'step-1',
+          pending_id: latestPending.pending_id,
+          parameters_version: latestPending.parameters_version
+        }),
+        expect.any(AbortSignal)
+      )
+    } finally {
+      wrapper.unmount()
+    }
+  })
   it('切换会话取消在途控制，迟到响应不覆盖新会话计划', async () => {
     const { wrapper, json, resolve } = await tools()
     await wrapper

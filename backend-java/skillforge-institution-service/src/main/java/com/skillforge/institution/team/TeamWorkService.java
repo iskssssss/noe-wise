@@ -711,11 +711,17 @@ public class TeamWorkService implements DagDriver.Runs, DagCoordinator.Access {
                     work = require(work.key());
                     execution = work.executions().get(control.taskId());
                 }
-                boolean earlyBatch = execution.status() == DagWork.TaskStatus.RUNNING
-                        && runs.fact(work,child).filter(value -> !value.cancelled() && value.currentBatch().isPresent()
-                                && (value.phase() == ExecutionStore.Phase.AWAITING_RESULT || value.phase() == ExecutionStore.Phase.WAITING
-                                    || value.phase() == ExecutionStore.Phase.READY)).isPresent();
-                if (execution.status() != DagWork.TaskStatus.RESERVED && !earlyBatch) {
+                boolean primary = execution.binding().task().executorType() == DagPlan.ExecutorType.PRIMARY
+                        && child.equals(work.request().controlRun());
+                // 主步骤在原 Run 内暂停，步骤本身仍为 RUNNING，不领取成员恢复许可。
+                boolean runningWait = execution.status() == DagWork.TaskStatus.RUNNING
+                        && runs.fact(work, child).filter(value -> !value.cancelled()
+                                && (value.phase() == ExecutionStore.Phase.WAITING && primary
+                                    || value.currentBatch().isPresent()
+                                        && (value.phase() == ExecutionStore.Phase.AWAITING_RESULT
+                                            || value.phase() == ExecutionStore.Phase.WAITING
+                                            || value.phase() == ExecutionStore.Phase.READY))).isPresent();
+                if (execution.status() != DagWork.TaskStatus.RESERVED && !runningWait) {
                     throw invalid("任务尚未取得恢复执行许可");
                 }
                 String operation = switch (control.operation()) {
