@@ -515,13 +515,15 @@
             :disabled="busy || readonly || loadingDraft || draftConflict || creationBlocked"
             @click="validate"
             >重新校验</ElButton
-          ><ElSelect v-model="diffSource" aria-label="比较对象"
+          ><ElSelect v-model="diffSource" aria-label="比较对象" :disabled="busy"
             ><ElOption label="当前编辑内容（含未保存）" value="local" /><ElOption
               label="服务端已保存草稿"
               value="saved" /></ElSelect
           ><ElButton :disabled="busy || !draft" @click="loadDiff">比较已发布版本</ElButton>
         </div>
-        <p v-if="diffCaption" role="status" class="admin-field-help">{{ diffCaption }}</p>
+        <p v-if="visibleComparison" role="status" class="admin-field-help">
+          {{ visibleComparison.caption }}{{ visibleComparison.changes.length ? '' : ' 没有差异。' }}
+        </p>
         <ElAlert
           v-if="validationCurrent && !visibleProblems.length"
           :title="
@@ -567,10 +569,9 @@
           <ElButton link @click="locateProblem(problem)">定位问题</ElButton>
         </div>
         <ElTable
-          v-if="changes.length"
+          v-if="visibleComparison?.changes.length"
           table-layout="auto"
-          :data="changes"
-          empty-text="与发布版本没有差异"
+          :data="visibleComparison.changes"
           ><ElTableColumn
             min-width="160"
             show-overflow-tooltip
@@ -800,7 +801,7 @@ import { confirm, message } from '@skillforge/shared/feedback'
 import { HttpClientError } from '@skillforge/shared/utils/http'
 import { guardFormEnter } from '@skillforge/shared/admin'
 import type { UploadFile, UploadInstance } from 'element-plus'
-import { computed, nextTick, onScopeDispose, reactive, ref, watch, useId } from 'vue'
+import { computed, nextTick, onScopeDispose, reactive, ref, shallowRef, watch, useId } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
   AdminPage,
@@ -941,7 +942,6 @@ const activeTab = ref('design'),
   nodeProperties = ref<InstanceType<typeof NodeProperties>>(),
   edgeTable = ref<{ setCurrentRow: (edge: BuilderEdge) => void }>(),
   diffSource = ref('local'),
-  diffCaption = ref(''),
   validated = ref(false),
   validatedSnapshot = ref(''),
   pendingDefinition = ref(''),
@@ -991,8 +991,14 @@ const { busy, error, run } = useTask({
     return { value, layout }
   })
 const saved = ref(''),
-  problems = ref<WorkflowValidationProblem[]>([]),
-  changes = ref<WorkflowDefinitionDiffEntry[]>([])
+  problems = ref<WorkflowValidationProblem[]>([])
+const comparison = shallowRef<{
+  draft: WorkflowDraft
+  edit?: string
+  changes: WorkflowDefinitionDiffEntry[]
+  caption: string
+}>()
+watch(diffSource, () => (comparison.value = undefined))
 const creationUnknown = ref(''),
   creationCheck = ref(''),
   creationStorageError = ref(false)
@@ -1067,6 +1073,16 @@ const validationCurrent = computed(
     governanceValid.value &&
     !resourcePending.value
 )
+const visibleComparison = computed(() => {
+  const value = comparison.value
+  if (
+    value?.draft === draft.value &&
+    (value?.edit === undefined ||
+      (value.edit === snapshot() && governanceValid.value && !resourcePending.value))
+  )
+    return value
+  return undefined
+})
 const workflowStateText = computed(() => {
   if (publicationBlocked.value) return '发布结果待核对'
   if (creationUnknown.value) return '创建结果待核对'
@@ -2199,37 +2215,50 @@ async function restorePublication(value: WorkflowPublication) {
 }
 async function loadDiff() {
   await run(async () => {
-    if (!draft.value) return
+    const comparedDraft = draft.value
+    if (!comparedDraft) return
     if (diffSource.value === 'saved') {
-      changes.value = (await api.workflowDrafts.diff(draft.value.workflowId)).changes
-      diffCaption.value = '比较对象：服务端已保存草稿与当前发布版本；不包含本地未保存修改。'
+      const result = await api.workflowDrafts.diff(comparedDraft.workflowId)
+      comparison.value = {
+        draft: comparedDraft,
+        changes: result.changes,
+        caption: '比较对象：服务端已保存草稿与当前发布版本；不包含本地未保存修改。'
+      }
       return
     }
-    const current = (await api.workflowDrafts.history(draft.value.workflowId)).find(
+    const edit = snapshot()
+    const definition = workflowDefinition(nodes.value, edges.value, meta)
+    const wasDirty = dirty.value
+    const current = (await api.workflowDrafts.history(comparedDraft.workflowId)).find(
       (value) => value.current
     )
     const publication = current
       ? await api.workflowDrafts.publicationDetail(
-          draft.value.workflowId,
+          comparedDraft.workflowId,
           current.definitionVersionId
         )
       : undefined
-    changes.value = workflowDefinitionChanges(
-      publication?.definition ?? {},
-      workflowDefinition(nodes.value, edges.value, meta)
-    )
-    diffCaption.value = `比较对象：当前编辑内容（${dirty.value ? '包含未保存修改' : '已保存'}）与${current ? '发布修订 ' + current.definitionVersion : '空定义，尚无发布版本'}。`
+    comparison.value = {
+      draft: comparedDraft,
+      edit,
+      changes: workflowDefinitionChanges(publication?.definition ?? {}, definition),
+      caption: `比较对象：当前编辑内容（${wasDirty ? '包含未保存修改' : '已保存'}）与${current ? '发布修订 ' + current.definitionVersion : '空定义，尚无发布版本'}。`
+    }
   })
 }
 async function compareRemoteDraft() {
   await run(async () => {
-    if (!draft.value) return
-    const latest = await api.workflowDrafts.get(draft.value.workflowId)
-    changes.value = workflowDefinitionChanges(
-      latest.definition,
-      workflowDefinition(nodes.value, edges.value, meta)
-    )
-    diffCaption.value = `比较对象：当前本地内容相对服务端最新草稿修订 ${latest.revision}；读取不会覆盖本地草稿。`
+    const comparedDraft = draft.value
+    if (!comparedDraft) return
+    const edit = snapshot()
+    const definition = workflowDefinition(nodes.value, edges.value, meta)
+    const latest = await api.workflowDrafts.get(comparedDraft.workflowId)
+    comparison.value = {
+      draft: comparedDraft,
+      edit,
+      changes: workflowDefinitionChanges(latest.definition, definition),
+      caption: `比较对象：当前本地内容相对服务端最新草稿修订 ${latest.revision}；读取不会覆盖本地草稿。`
+    }
     activeTab.value = 'checks'
   })
 }

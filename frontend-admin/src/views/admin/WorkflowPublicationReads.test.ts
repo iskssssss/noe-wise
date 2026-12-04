@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
-import { ElButton, ElDrawer } from 'element-plus'
+import { ElButton, ElDrawer, ElInput, ElSelect } from 'element-plus'
 import WorkflowDetailPage from './WorkflowDetailPage.vue'
 vi.mock('../../stores/auth', () => ({
   useAuthStore: () => ({
@@ -11,6 +11,7 @@ vi.mock('../../stores/auth', () => ({
 const mocks = vi.hoisted(() => ({
   get: vi.fn(),
   snapshotGet: vi.fn(),
+  diff: vi.fn(),
   history: vi.fn(),
   publicationDetail: vi.fn(),
   restore: vi.fn(),
@@ -23,6 +24,7 @@ vi.mock('../../api', () => ({
       get: mocks.get,
       history: mocks.history,
       publicationDetail: mocks.publicationDetail,
+      diff: mocks.diff,
       restore: mocks.restore,
       snapshot: { get: mocks.snapshotGet }
     },
@@ -161,6 +163,56 @@ describe('工作流发布图按实际动作读取', () => {
     await flushPromises()
     expect(mocks.publicationDetail).toHaveBeenCalledExactlyOnceWith('flow', 44)
     expect(wrapper.text()).toContain('发布修订 2')
+  })
+
+  it('切换到服务端草稿后清除本地结果，重新比较才显示服务端差异', async () => {
+    await wrapper.get('#tab-checks').trigger('click')
+    await button('比较已发布版本').trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('当前编辑内容')
+    expect(wrapper.text()).toContain('版本图-44')
+    const source = wrapper
+      .findAllComponents(ElSelect)
+      .find((item) => item.find('input[aria-label="比较对象"]').exists())!
+    source.vm.$emit('update:modelValue', 'saved')
+    await flushPromises()
+    expect(wrapper.text()).not.toContain('版本图-44')
+    expect(mocks.diff).not.toHaveBeenCalled()
+    mocks.diff.mockResolvedValue({
+      changes: [
+        {
+          operation: 'replace',
+          path: '/meta/display_name',
+          beforeValue: '原名称',
+          afterValue: '服务端名称'
+        }
+      ]
+    })
+    await button('比较已发布版本').trigger('click')
+    await flushPromises()
+    expect(mocks.diff).toHaveBeenCalledExactlyOnceWith('flow')
+    expect(wrapper.text()).toContain('"服务端名称"')
+    expect(wrapper.text()).not.toContain('版本图-44')
+    mocks.diff.mockResolvedValue({ changes: [] })
+    await button('比较已发布版本').trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('没有差异。')
+    expect(wrapper.text()).not.toContain('"服务端名称"')
+  })
+
+  it('继续改动本地名称后，旧比较结果不再标为当前编辑内容', async () => {
+    await wrapper.get('#tab-checks').trigger('click')
+    await button('比较已发布版本').trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('版本图-44')
+    await wrapper.get('#tab-info').trigger('click')
+    const name = wrapper
+      .findAllComponents(ElInput)
+      .find((item) => item.props('modelValue') === 'flow')!
+    name.vm.$emit('update:modelValue', '新的工作流名称')
+    await flushPromises()
+    await wrapper.get('#tab-checks').trigger('click')
+    expect(wrapper.text()).not.toContain('版本图-44')
   })
 
   it('恢复直接使用摘要版本与当前草稿CAS，保留原草稿直到写入成功', async () => {
