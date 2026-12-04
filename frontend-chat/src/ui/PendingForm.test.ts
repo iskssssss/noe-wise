@@ -675,6 +675,42 @@ function submittedContent(wrapper: ReturnType<typeof mount>) {
   return JSON.parse(result.tool_input.responses.request.result.canonical_json).content
 }
 describe('补参选择的值与展示语义', () => {
+  it('保留显式空字符串，省略未填写的可选文本', async () => {
+    const wrapper = mount(PendingForm, {
+      props: {
+        pending: toolPending(
+          {
+            note: { type: 'string', title: '工单备注', minLength: 0, default: '' },
+            explanation: { type: 'string', title: '附加说明' },
+            omitted: { type: 'string', title: '其他信息' }
+          },
+          ['note']
+        ),
+        busy: false
+      }
+    })
+    await wrapper.findAll('input')[1]!.setValue('先填写，再清空')
+    await wrapper.findAll('input')[1]!.setValue('')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(submittedContent(wrapper)).toEqual({ note: '', explanation: '' })
+    wrapper.unmount()
+  })
+
+  it.each([
+    [{ type: 'string', title: '工单备注', minLength: 0 }, '工单备注为必填项。'],
+    [{ type: 'string', title: '工单备注', minLength: 1, default: '' }, '工单备注长度不符合要求。']
+  ] as const)('仍拒绝缺少必填键或空文本不满足长度的补参', async (schema, expected) => {
+    const wrapper = mount(PendingForm, {
+      props: { pending: toolPending({ note: schema }, ['note']), busy: false }
+    })
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(wrapper.text()).toContain(expected)
+    expect(wrapper.emitted('submit')).toBeUndefined()
+    wrapper.unmount()
+  })
+
   it('连续提交只发出一次，字段帮助可定位', async () => {
     const wrapper = mount(PendingForm, {
       props: {

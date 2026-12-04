@@ -142,7 +142,7 @@ async function send(decision: string, selection?: NonNullable<Card['actions']>[n
             for (const [key, schema] of Object.entries(request.requested_schema.properties ?? {})) {
               const value = fields[request.id]?.[key]
               validate(schema, value, request.requested_schema.required?.includes(key) ?? false)
-              if (value !== '' && value !== undefined)
+              if (!missingValue(schema, value))
                 content[key] =
                   schema.type === 'number' || schema.type === 'integer' ? Number(value) : value
             }
@@ -216,11 +216,15 @@ function decimalIdentity(literal: string): string {
   const scale = Number(exponent) - fraction.length + digits.length - significant.length
   return `${literal.startsWith('-') ? '-' : ''}${significant}e${scale}`
 }
+function missingValue(schema: Schema, value: unknown): boolean {
+  return value === undefined || value === null || (value === '' && schema.type !== 'string')
+}
 function validate(schema: Schema, value: unknown, required: boolean) {
   const label = schema.title ?? '字段'
-  if (required && (value === '' || value === null || value === undefined))
-    throw new Error(`${label}为必填项。`)
-  if (value === '' || value === null || value === undefined) return
+  if (missingValue(schema, value)) {
+    if (required) throw new Error(`${label}为必填项。`)
+    return
+  }
   if (schema.enum && !schema.enum.includes(value as string | number | boolean))
     throw new Error(`${label}请选择提供的选项。`)
   if (schema.type === 'number' || schema.type === 'integer') {
