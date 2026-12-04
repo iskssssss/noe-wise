@@ -2227,8 +2227,10 @@ async function loadDiff() {
       return
     }
     const edit = snapshot()
-    const definition = workflowDefinition(nodes.value, edges.value, meta)
     const wasDirty = dirty.value
+    const definition = wasDirty
+      ? workflowDefinition(nodes.value, edges.value, meta)
+      : comparedDraft.definition
     const current = (await api.workflowDrafts.history(comparedDraft.workflowId)).find(
       (value) => value.current
     )
@@ -2251,7 +2253,9 @@ async function compareRemoteDraft() {
     const comparedDraft = draft.value
     if (!comparedDraft) return
     const edit = snapshot()
-    const definition = workflowDefinition(nodes.value, edges.value, meta)
+    const definition = dirty.value
+      ? workflowDefinition(nodes.value, edges.value, meta)
+      : comparedDraft.definition
     const latest = await api.workflowDrafts.get(comparedDraft.workflowId)
     comparison.value = {
       draft: comparedDraft,

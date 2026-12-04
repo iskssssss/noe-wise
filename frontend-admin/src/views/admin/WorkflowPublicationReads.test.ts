@@ -165,6 +165,28 @@ describe('工作流发布图按实际动作读取', () => {
     expect(wrapper.text()).toContain('发布修订 2')
   })
 
+  it('未修改时用已载入的草稿定义比较，编辑后才比较本地修改', async () => {
+    mocks.publicationDetail.mockResolvedValue({ ...summaries[0], workflowId: 'flow', definition })
+    await wrapper.get('#tab-checks').trigger('click')
+    await button('比较已发布版本').trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('当前编辑内容（已保存）与发布修订 2。 没有差异。')
+    expect(wrapper.text()).not.toContain('/meta/display_name')
+    expect(mocks.diff).not.toHaveBeenCalled()
+
+    await wrapper.get('#tab-info').trigger('click')
+    const name = wrapper
+      .findAllComponents(ElInput)
+      .find((item) => item.props('modelValue') === 'flow')!
+    name.vm.$emit('update:modelValue', '临时复核名称')
+    await flushPromises()
+    await wrapper.get('#tab-checks').trigger('click')
+    await button('比较已发布版本').trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('当前编辑内容（包含未保存修改）与发布修订 2。')
+    expect(wrapper.text()).toContain('"临时复核名称"')
+  })
+
   it('切换到服务端草稿后清除本地结果，重新比较才显示服务端差异', async () => {
     await wrapper.get('#tab-checks').trigger('click')
     await button('比较已发布版本').trigger('click')
