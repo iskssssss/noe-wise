@@ -3,6 +3,7 @@ import FeedbackNotice from '@skillforge/shared/feedback/FeedbackNotice.vue'
 import { vDescribedBy } from '@skillforge/shared/directives/describedBy'
 import { message } from '@skillforge/shared/feedback'
 import { computed, nextTick, onBeforeUnmount, reactive, ref, useId, watch } from 'vue'
+import { createScanner, SyntaxKind } from 'jsonc-parser'
 import type { FormInstance } from 'element-plus'
 import { guardFormEnter, useUnsavedChanges } from '@skillforge/shared/admin'
 import { HttpClientError } from '@skillforge/shared/utils/http'
@@ -512,6 +513,15 @@ function selectValue(value: unknown) {
 function textValue(value: unknown) {
   return typeof value === 'string' || typeof value === 'number' ? value : ''
 }
+function decimalIdentity(literal: string): string {
+  const [mantissa, exponent = '0'] = literal.toLowerCase().split('e')
+  const [integer, fraction = ''] = mantissa!.replace(/^-/, '').split('.')
+  const digits = (integer + fraction).replace(/^0+/, '')
+  if (!digits) return '0'
+  const significant = digits.replace(/0+$/, '')
+  const scale = Number(exponent) - fraction.length + digits.length - significant.length
+  return `${literal.startsWith('-') ? '-' : ''}${significant}e${scale}`
+}
 function objectInput(text: string): Record<string, unknown> {
   let value: unknown
   try {
@@ -521,15 +531,18 @@ function objectInput(text: string): Record<string, unknown> {
   }
   if (!value || typeof value !== 'object' || Array.isArray(value))
     throw Error('测试参数必须为 JSON 对象')
-  const check = (entry: unknown) => {
+  const scanner = createScanner(text, true)
+  for (let token = scanner.scan(); token !== SyntaxKind.EOF; token = scanner.scan()) {
+    if (token !== SyntaxKind.NumericLiteral) continue
+    const literal = text.slice(scanner.getTokenOffset(), scanner.getPosition())
+    const number = Number(literal)
     if (
-      typeof entry === 'number' &&
-      (!Number.isFinite(entry) || (Number.isInteger(entry) && !Number.isSafeInteger(entry)))
+      !Number.isFinite(number) ||
+      (Number.isInteger(number) && !Number.isSafeInteger(number)) ||
+      decimalIdentity(literal) !== decimalIdentity(JSON.stringify(number))
     )
       throw Error('测试参数包含无法精确提交的数值，请检查数值范围')
-    if (entry && typeof entry === 'object') Object.values(entry).forEach(check)
   }
-  check(value)
   return value as Record<string, unknown>
 }
 function toggleJson(value: boolean) {

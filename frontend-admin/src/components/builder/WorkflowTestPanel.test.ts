@@ -1876,6 +1876,36 @@ describe('真实Workflow测试面板边界', () => {
     expect(dom().text()).not.toContain('无法在表单中表示')
   })
 
+  it.each(['999.9999999999999999', '1e-400'])(
+    'JSON 数值 %s 无法原样提交时保留草稿，修正前不创建测试或切回表单',
+    async (literal) => {
+      const value = options()
+      value.inputSchema.properties = { amount: { type: 'number', title: '订单金额' } }
+      value.inputSchema.required = ['amount']
+      mocks.options.mockResolvedValue(value)
+      const wrapper = render()
+      await flushPromises()
+      await dom().get('textarea[aria-label="测试消息"]').setValue('核对订单金额')
+      await button(wrapper, 'JSON 输入').trigger('click')
+      const input = dom().get<HTMLTextAreaElement>('textarea[aria-label="测试参数 JSON"]')
+      const original = `{"amount":${literal}}`
+      await input.setValue(original)
+      await button(wrapper, '按字段填写').trigger('click')
+      await flushPromises()
+      expect(dom().find('textarea[aria-label="测试参数 JSON"]').exists()).toBe(true)
+      await dom().get('form').trigger('submit')
+      await flushPromises()
+      expect(input.element.value).toBe(original)
+      await vi.waitFor(() => expect(dom().text()).toContain('测试参数包含无法精确提交的数值'))
+      expect(mocks.create).not.toHaveBeenCalled()
+      expect(mocks.submit).not.toHaveBeenCalled()
+      await input.setValue('{"amount":9.99990e2}')
+      await dom().get('form').trigger('submit')
+      await flushPromises()
+      expect(mocks.create.mock.calls[0]![0].parameters).toEqual({ amount: 999.99 })
+    }
+  )
+
   it('数值超出范围时指出字段并保留输入，修正后才创建测试', async () => {
     const wrapper = render()
     await flushPromises()
