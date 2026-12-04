@@ -8,6 +8,7 @@ import type { FormInstance } from 'element-plus'
 import { guardFormEnter, useUnsavedChanges } from '@skillforge/shared/admin'
 import { HttpClientError } from '@skillforge/shared/utils/http'
 import CodeEditor from '@skillforge/shared/components/CodeEditor.vue'
+import { formatJsonText } from '@skillforge/shared/components/jsonFormatting'
 import MarkdownContent from '@skillforge/shared/components/MarkdownContent.vue'
 import ToolInputForm from '../ToolInputForm.vue'
 import {
@@ -161,7 +162,7 @@ const testMessages = computed(() =>
       const messages = (output as Record<string, unknown>).messages
       return {
         item,
-        output: JSON.stringify(output, null, 2),
+        output: formatJsonText(item.content) ?? item.content,
         empty: Object.keys(output).length === 0,
         messages:
           Array.isArray(messages) &&

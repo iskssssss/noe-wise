@@ -524,6 +524,26 @@ describe('工作流公开输出与执行终态', () => {
     expect(mocks.submit).not.toHaveBeenCalled()
   })
 
+  it('完整输出保留原始 JSON 中的小数和大整数', async () => {
+    restoreTest()
+    mocks.history.mockResolvedValue({
+      session_id: 'session:1',
+      pending_interactions: [],
+      messages: [
+        {
+          message_id: 'precise:1',
+          role: 'assistant',
+          content: '{"amount":999.9999999999999999,"detail":{"serial":9007199254740993}}'
+        }
+      ]
+    })
+    render()
+    await flushPromises()
+    const output = dom().get<HTMLTextAreaElement>('[aria-label="工作流完整输出"]').element.value
+    expect(output).toContain('"amount": 999.9999999999999999')
+    expect(output).toContain('"serial": 9007199254740993')
+  })
+
   it('普通助手正文继续按Markdown显示', async () => {
     restoreTest('failed')
     mocks.history.mockResolvedValue({
