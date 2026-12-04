@@ -301,6 +301,19 @@ export interface WorkflowMeta {
 
 const yamlString = (value: string) => JSON.stringify(value)
 
+function requireSerializableNodes(nodes: BuilderNode[]) {
+  const unsupported = nodes.find((node) => !isSupportedWorkflowNodeType(node.type))
+  if (unsupported)
+    throw new Error(
+      formatAdminMessage(WORKFLOW_VALIDATION_TEXT.unsupportedNodeType, {
+        type: unsupported.type,
+        id: unsupported.id
+      })
+    )
+  const [duplicate] = duplicateAssignmentTargets(nodes)
+  if (duplicate) throw new Error(duplicate.message)
+}
+
 /**
  * 画布 → workflow.yaml（对齐 WorkflowParser 契约：entry/nodes/edges + condition/priority，
  * 含 menu/agentic 节点、卡片扩展；meta 段承载工作流元数据。
@@ -315,15 +328,7 @@ export function workflowYaml(
   edges: BuilderEdge[],
   meta?: WorkflowMeta
 ): string {
-  const unsupported = nodes.find((node) => !isSupportedWorkflowNodeType(node.type))
-  if (unsupported) {
-    throw new Error(
-      formatAdminMessage(WORKFLOW_VALIDATION_TEXT.unsupportedNodeType, {
-        type: unsupported.type,
-        id: unsupported.id
-      })
-    )
-  }
+  requireSerializableNodes(nodes)
   // 入口：存在 type=start 节点时指向它（对齐后端 resolveEntry），否则取第一个节点
   const entry = nodes.find((n) => n.type === 'start')?.id ?? nodes[0]?.id ?? 'start'
   const lines: string[] = ["version: '1.0'", `entry: ${entry}`]
@@ -466,15 +471,7 @@ export function workflowDefinition(
   edges: BuilderEdge[],
   meta?: WorkflowMeta
 ): Record<string, unknown> {
-  const unsupported = nodes.find((node) => !isSupportedWorkflowNodeType(node.type))
-  if (unsupported) {
-    throw new Error(
-      formatAdminMessage(WORKFLOW_VALIDATION_TEXT.unsupportedNodeType, {
-        type: unsupported.type,
-        id: unsupported.id
-      })
-    )
-  }
+  requireSerializableNodes(nodes)
   const definition: Record<string, unknown> = {
     ...meta?.originalDefinition,
     version: '1.0',
@@ -1837,6 +1834,31 @@ export function recommendedWorkflowCapability(): Record<string, unknown> {
   }
 }
 
+/** 同一赋值节点的完整行必须能无损转换为 args 对象。 */
+export function duplicateAssignmentTargets(nodes: BuilderNode[]) {
+  const problems = []
+  for (const node of nodes) {
+    if (node.type !== 'assign') continue
+    const firstRows = new Map<string, number>()
+    for (const [index, { target, source }] of node.assignPairs.entries()) {
+      if (!target || !source) continue
+      const firstIndex = firstRows.get(target)
+      if (firstIndex === undefined) {
+        firstRows.set(target, index)
+        continue
+      }
+      problems.push({
+        code: 'DUPLICATE_ASSIGN_TARGET',
+        severity: 'error' as const,
+        objectRef: `node:${node.id}`,
+        fieldPath: `assignPairs[${index}].target`,
+        message: `赋值 ${index + 1} 的目标字段 ${target} 重复，已在赋值 ${firstIndex + 1} 中配置`
+      })
+    }
+  }
+  return problems
+}
+
 /** 带对象与字段定位的本地检查；变量引用与自然终止保留为提醒。 */
 export function workflowProblems(
   nodes: BuilderNode[],
@@ -1877,6 +1899,7 @@ export function workflowProblems(
         message
       }
     })
+  problems.push(...duplicateAssignmentTargets(nodes))
   if (references) {
     const check = (
       text: string | undefined,

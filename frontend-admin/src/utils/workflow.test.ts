@@ -571,6 +571,49 @@ describe('赋值节点的显式空文本', () => {
   })
 })
 
+describe('赋值目标冲突', () => {
+  it('精确定位同一节点重复的目标，且不生成覆盖前值的 JSON 或 YAML', () => {
+    const nodes = [
+      node({
+        id: 'classify',
+        type: 'assign',
+        assignPairs: [
+          { target: 'path', source: '"内件"' },
+          { target: 'path', source: '"外件"' }
+        ]
+      })
+    ]
+    expect(workflowProblems(nodes, [], defaultWorkflowMeta())).toContainEqual({
+      code: 'DUPLICATE_ASSIGN_TARGET',
+      severity: 'error',
+      objectRef: 'node:classify',
+      fieldPath: 'assignPairs[1].target',
+      message: '赋值 2 的目标字段 path 重复，已在赋值 1 中配置'
+    })
+    expect(() => workflowDefinition(nodes, [])).toThrow('目标字段 path 重复')
+    expect(() => workflowYaml(nodes, [])).toThrow('目标字段 path 重复')
+  })
+
+  it('允许不同节点更新同一字段，并继续忽略尚未配置来源的行', () => {
+    const nodes = ['first', 'second'].map((id) =>
+      node({
+        id,
+        type: 'assign',
+        assignPairs: [
+          { target: 'path', source: JSON.stringify(id) },
+          { target: 'path', source: '' }
+        ]
+      })
+    )
+    expect(workflowProblems(nodes, [], defaultWorkflowMeta())).not.toContainEqual(
+      expect.objectContaining({ code: 'DUPLICATE_ASSIGN_TARGET' })
+    )
+    expect(
+      (workflowDefinition(nodes, []).nodes as Array<{ args: unknown }>).map(({ args }) => args)
+    ).toEqual([{ path: '"first"' }, { path: '"second"' }])
+  })
+})
+
 describe('validateWorkflow', () => {
   let nodes: BuilderNode[]
   let edges: BuilderEdge[]

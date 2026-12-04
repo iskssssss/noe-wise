@@ -186,7 +186,7 @@ function focusField(fieldPath: string): boolean {
     'args.script': 'args'
   }
   const key =
-    (/^assignPairs\[\d+\]\.source$/.test(requested) ? requested : undefined) ??
+    (/^assignPairs\[\d+\]\.(?:source|target)$/.test(requested) ? requested : undefined) ??
     detailAliases[requested] ??
     aliases[requested.split('.')[0] ?? ''] ??
     requested.split('.')[0] ??
@@ -647,7 +647,7 @@ defineExpose({ focusField })
               >删除赋值</ElButton
             >
           </div>
-          <ElFormItem label="目标字段名"
+          <ElFormItem label="目标字段名" :data-node-field="'assignPairs[' + index + '].target'"
             ><ElInput
               v-model="pair.target"
               :aria-label="'赋值' + (index + 1) + '目标字段名'" /></ElFormItem

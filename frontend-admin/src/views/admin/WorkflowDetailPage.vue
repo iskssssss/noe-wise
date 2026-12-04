@@ -865,6 +865,7 @@ import {
   parseWorkflowJson,
   defaultWorkflowMeta,
   detailToMeta,
+  duplicateAssignmentTargets,
   workflowProblems,
   workflowScriptResources,
   workflowConfigFields,
@@ -1711,8 +1712,15 @@ async function saveForTest() {
   if (isNew && String(route.params.workflowId) === result.workflowId) testOpen.value = true
   return result.revision
 }
+function showDuplicateAssignmentTargets() {
+  if (!duplicateAssignmentTargets(nodes.value).length) return false
+  validated.value = false
+  activeTab.value = 'checks'
+  return true
+}
 async function validate() {
   if (readonly.value || busy.value || draftConflict.value || creationBlocked.value) return
+  if (showDuplicateAssignmentTargets()) return
   await run(async () => {
     if (!governanceValid.value || resourcePending.value)
       throw Error('请先修正输入与输出格式，或保存正在编辑的脚本文件')
@@ -2269,6 +2277,7 @@ async function compareRemoteDraft() {
 }
 function exportDefinition() {
   error.value = ''
+  if (showDuplicateAssignmentTargets()) return
   if (resourcePending.value || !governanceValid.value) {
     error.value = '请先保存脚本资源或修正 Schema 后再导出，当前编辑内容仍保留。'
     return
@@ -2360,13 +2369,12 @@ const referenceContext = {
     )
 }
 const visibleProblems = computed(() => {
-  const references = workflowProblems(nodes.value, edges.value, meta, referenceContext).filter(
-    (problem) => problem.code === 'VARIABLE_REFERENCE'
+  const liveProblem = ({ code }: WorkflowValidationProblem) =>
+    code === 'VARIABLE_REFERENCE' || code === 'DUPLICATE_ASSIGN_TARGET'
+  const live = workflowProblems(nodes.value, edges.value, meta, referenceContext).filter(
+    liveProblem
   )
-  return [
-    ...problems.value.filter((problem) => problem.code !== 'VARIABLE_REFERENCE'),
-    ...references
-  ]
+  return [...problems.value.filter((problem) => !liveProblem(problem)), ...live]
 })
 let schemaRequest = 0
 const schemaLoading = ref(false)
