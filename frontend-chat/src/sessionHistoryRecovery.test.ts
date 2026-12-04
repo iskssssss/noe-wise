@@ -152,6 +152,36 @@ describe('关闭会话只读恢复', () => {
     expect(calls.filter((call) => call.path.endsWith('/chat/sessions/detail'))).toEqual([])
   })
 
+  it('加载更早消息发现同一会话已关闭时锁定输入并保留两页历史', async () => {
+    await connect()
+    const recent = { message_id: 'recent', role: 'user', content: '最近的订单记录' }
+    const older = { message_id: 'older', role: 'user', content: '更早的订单记录' }
+    history = async (id) =>
+      response({
+        ...emptyHistory(),
+        session_id: id,
+        messages: [recent],
+        has_more: true,
+        next_before_message_id: recent.message_id
+      })
+    await state.openSession('existing')
+    expect(state.composerLocked.value).toBe(false)
+    history = async (id) =>
+      response({ ...emptyHistory(), session_id: id, closed: true, messages: [older] })
+    await state.loadEarlier()
+    expect(state.history.value.messages.map((message) => message.message_id)).toEqual([
+      older.message_id,
+      recent.message_id
+    ])
+    expect(state.sessionClosed.value).toBe(true)
+    expect(state.composerLocked.value).toBe(true)
+    state.draft.value = '不应发送'
+    await state.submit()
+    expect(calls.filter((call) => call.path.endsWith('/chat') && call.method === 'POST')).toEqual(
+      []
+    )
+  })
+
   it('发送后读取的最新历史能够收敛关闭状态，不额外查询会话详情', async () => {
     await connect()
     await state.openSession('existing')

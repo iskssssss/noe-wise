@@ -1275,6 +1275,7 @@ export function useConversation() {
         sessionAbort.signal
       )
       if (version !== selection) return
+      history.value.closed = Boolean(history.value.closed || older.closed)
       history.value.messages = mergeMessages(history.value.messages, older.messages, true)
       history.value.processes = mergeProcesses(history.value.processes, older.processes ?? [])
       history.value.work_plans = mergeWorkPlans(
