@@ -1906,6 +1906,31 @@ describe('真实Workflow测试面板边界', () => {
     }
   )
 
+  it.each([
+    '{"count":0,"count":100}',
+    String.raw`{"count":0,"details":[{"amount":999.99,"\u0061mount":1000}]}`
+  ])('JSON 测试输入拒绝同一对象中的重复键并保留原文：%s', async (original) => {
+    const wrapper = render()
+    await flushPromises()
+    await button(wrapper, 'JSON 输入').trigger('click')
+    const input = dom().get<HTMLTextAreaElement>('textarea[aria-label="测试参数 JSON"]')
+    await input.setValue(original)
+    await dom().get('form').trigger('submit')
+    await flushPromises()
+    await vi.waitFor(() => expect(dom().text()).toContain('同一 JSON 对象中存在重复参数名'))
+    expect(input.element.value).toBe(original)
+    expect(mocks.create).not.toHaveBeenCalled()
+    expect(mocks.submit).not.toHaveBeenCalled()
+    await input.setValue('{"count":0,"details":[{"amount":999.99},{"amount":1000}]}')
+    await dom().get('form').trigger('submit')
+    await flushPromises()
+    expect(mocks.create).toHaveBeenCalledOnce()
+    expect(mocks.create.mock.calls[0]![0].parameters).toEqual({
+      count: 0,
+      details: [{ amount: 999.99 }, { amount: 1000 }]
+    })
+  })
+
   it('数值超出范围时指出字段并保留输入，修正后才创建测试', async () => {
     const wrapper = render()
     await flushPromises()
