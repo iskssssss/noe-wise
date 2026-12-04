@@ -152,9 +152,33 @@ const composerExpanded = computed(() =>
     c.history.collaboration.selected_active
   )
 )
-const steeringEnded = computed(
-  () => !!c.steering && !c.steering.accepting && runIsTerminal(c.runStates[c.steering.run_id] ?? '')
+const historicalSteeringRun = ref('')
+const canReadSteeringHistory = computed(
+  () =>
+    !!c.sessionId &&
+    !c.loading &&
+    !c.historyReadFailed &&
+    !c.active &&
+    !c.steeringSending &&
+    !c.pendingSteering
 )
+watch([() => c.sessionId, () => c.active], () => {
+  historicalSteeringRun.value = ''
+})
+const shownSteering = computed(() =>
+  !historicalSteeringRun.value || c.steering?.run_id === historicalSteeringRun.value
+    ? c.steering
+    : undefined
+)
+const steeringEnded = computed(() => {
+  const value = shownSteering.value
+  return !!value && !value.accepting && runIsTerminal(c.runStates[value.run_id] ?? '')
+})
+function readSteeringHistory(run: string) {
+  if (!canReadSteeringHistory.value || !runIsTerminal(c.runStates[run] ?? '')) return
+  historicalSteeringRun.value = run
+  void c.refreshSteering(run)
+}
 const composerHelp = computed(() =>
   c.uploading
     ? '正在上传，请稍候。'
@@ -705,7 +729,7 @@ function draftEndsWithSupplement(text: string) {
 }
 async function carrySupplement(commandId: string) {
   if (!steeringEnded.value || c.composerLocked || c.historyReadFailed || commandBusy.value) return
-  const item = c.steering?.items.find(({ command_id }) => command_id === commandId)
+  const item = shownSteering.value?.items.find(({ command_id }) => command_id === commandId)
   if (!item || item.status === 'CONSUMED' || draftEndsWithSupplement(item.text)) return
   c.draft = [c.draft, item.text].filter(Boolean).join('\n\n')
   c.setInputMode('message')
@@ -1406,9 +1430,11 @@ const formTipId = useId()
             :run-states="c.runStates"
             :connection="c.connection"
             :artifacts="c.artifacts"
+            :can-read-steering-history="canReadSteeringHistory"
             @reference="c.reference"
             @artifact="openArtifact"
             @task="openTask"
+            @steering-history="readSteeringHistory"
           />
 
           <section
@@ -1475,8 +1501,18 @@ const formTipId = useId()
               ><span class="activity-spinner" aria-hidden="true" /> 正在处理</span
             >
           </div>
-          <div v-if="c.steering?.items.length" class="steering-status" aria-label="本轮补充状态">
-            <div v-for="item in c.steering.items" :key="item.command_id">
+          <p v-if="historicalSteeringRun && c.steeringLoading" class="muted small" role="status">
+            正在读取本轮补充…
+          </p>
+          <p
+            v-else-if="historicalSteeringRun && shownSteering && !shownSteering.items.length"
+            class="muted small"
+            role="status"
+          >
+            本轮没有补充记录。
+          </p>
+          <div v-if="shownSteering?.items.length" class="steering-status" aria-label="本轮补充状态">
+            <div v-for="item in shownSteering.items" :key="item.command_id">
               <span :title="item.text">
                 {{
                   item.status === 'CONSUMED'

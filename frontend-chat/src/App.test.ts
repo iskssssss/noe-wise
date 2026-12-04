@@ -2186,6 +2186,43 @@ describe('会话输入控件', () => {
       wrapper.unmount()
     }
   })
+  it('历史补充只查询所选运行，等待期间隐藏上一轮结果', async () => {
+    holder.state.target = 'agent:a'
+    holder.state.sessionId = 's'
+    holder.state.runStates = { old: 'cancelled', previous: 'completed' }
+    holder.state.steering = {
+      run_id: 'previous',
+      accepting: false,
+      items: [{ command_id: 'prev-input', text: '另一轮补充', status: 'PENDING' }]
+    }
+    let finish!: () => void
+    holder.state.refreshSteering.mockImplementationOnce(async () => {
+      holder.state.steeringLoading = true
+      await new Promise<void>((resolve) => {
+        finish = resolve
+      })
+      holder.state.steering = { run_id: 'old', accepting: false, items: [] }
+      holder.state.steeringLoading = false
+    })
+    const wrapper = mount(App, {
+      global: { stubs: { TeamManager: true, ArtifactPanel: true, BrowserDevices: true } }
+    })
+    try {
+      const timeline = wrapper.getComponent(ConversationTimeline)
+      timeline.vm.$emit('steering-history', 'old')
+      await flushPromises()
+      expect(holder.state.refreshSteering).toHaveBeenCalledExactlyOnceWith('old')
+      expect(wrapper.text()).toContain('正在读取本轮补充')
+      expect(wrapper.text()).not.toContain('另一轮补充')
+      finish()
+      await flushPromises()
+      expect(wrapper.text()).toContain('本轮没有补充记录')
+      expect(holder.state.submit).not.toHaveBeenCalled()
+      expect(holder.state.submitSupplement).not.toHaveBeenCalled()
+    } finally {
+      wrapper.unmount()
+    }
+  })
 })
 
 describe('浏览器离开保护', () => {

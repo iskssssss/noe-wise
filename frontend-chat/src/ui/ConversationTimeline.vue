@@ -24,6 +24,7 @@ import ArtifactCards from './ArtifactCards.vue'
 import ConversationProcess from './ConversationProcess.vue'
 import TaskPlanCard from './TaskPlanCard.vue'
 import { executionStopReason } from './runBudget'
+import { runIsTerminal } from '../workPlans'
 import {
   conversationEntries,
   conversationTurns,
@@ -41,11 +42,13 @@ const props = defineProps<{
   connection?: string
   artifacts: Deliverable[]
   previews?: Record<string, MessagePreview>
+  canReadSteeringHistory?: boolean
 }>()
 const emit = defineEmits<{
   reference: [value: Reference]
   artifact: [id: string]
   task: [id: string]
+  'steering-history': [run: string]
 }>()
 const turns = computed(() => {
   const turns = conversationTurns(props.history)
@@ -439,6 +442,16 @@ function pending(turn: ConversationTurn) {
     <p v-if="stopReason(turn)" class="message-output-status" role="status">
       停止原因：{{ stopReason(turn) }}
     </p>
+    <template v-if="canReadSteeringHistory">
+      <ChatButton
+        v-for="run in turn.runIds.filter((id) => runIsTerminal(runStates[id] ?? ''))"
+        :key="run"
+        text
+        size="small"
+        @click="emit('steering-history', run)"
+        >查看本轮补充</ChatButton
+      >
+    </template>
     <ArtifactCards :artifacts="artifacts" :run-ids="turn.runIds" @open="emit('artifact', $event)" />
   </section>
 </template>

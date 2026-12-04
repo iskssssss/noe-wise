@@ -23,6 +23,38 @@ function timestampTimeline(messages: Message[]) {
   })
 }
 
+it('只给已结束的历史轮次提供补充查询，并传回该轮原运行身份', async () => {
+  const wrapper = timestampTimeline([
+    {
+      message_id: 'old',
+      message_version: 1,
+      role: 'user',
+      content: '原任务',
+      root_run_id: 'old-run'
+    },
+    {
+      message_id: 'new',
+      message_version: 1,
+      role: 'user',
+      content: '新任务',
+      root_run_id: 'new-run'
+    }
+  ])
+  try {
+    await wrapper.setProps({
+      canReadSteeringHistory: true,
+      runStates: { 'old-run': 'cancelled', 'new-run': 'running' }
+    })
+    const actions = wrapper.findAll('button').filter((button) => button.text() === '查看本轮补充')
+    expect(actions).toHaveLength(1)
+    expect(actions[0]!.element.closest('[data-turn]')?.getAttribute('data-turn')).toBe('old')
+    await actions[0]!.trigger('click')
+    expect(wrapper.emitted('steering-history')).toEqual([['old-run']])
+  } finally {
+    wrapper.unmount()
+  }
+})
+
 describe('公开工作流卡片', () => {
   const card = {
     type: 'info',
