@@ -1966,6 +1966,36 @@ describe('真实Workflow测试面板边界', () => {
     }
   )
 
+  it.each(['999.9999999999999999', '1e-400'])(
+    '数字表单保留无法精确提交的原文 %s，并阻止测试和切换 JSON',
+    async (literal) => {
+      const value = options()
+      value.inputSchema.properties = { amount: { type: 'number', title: '订单金额' } }
+      value.inputSchema.required = ['amount']
+      mocks.options.mockResolvedValue(value)
+      const wrapper = render()
+      await flushPromises()
+      await dom().get('textarea[aria-label="测试消息"]').setValue('核对订单金额')
+      const input = dom().get<HTMLInputElement>('input[aria-label="订单金额"]')
+      await input.setValue(literal)
+      await input.trigger('blur')
+      await dom().get('form').trigger('submit')
+      await flushPromises()
+      expect(mocks.create).not.toHaveBeenCalled()
+      expect(mocks.submit).not.toHaveBeenCalled()
+      await button(wrapper, 'JSON 输入').trigger('click')
+      await vi.waitFor(() =>
+        expect(dom().text()).toContain('订单金额无法精确提交，请检查数值精度和范围')
+      )
+      expect(input.element.value).toBe(literal)
+      expect(dom().find('textarea[aria-label="测试参数 JSON"]').exists()).toBe(false)
+      await input.setValue('9.99990e2')
+      await dom().get('form').trigger('submit')
+      await flushPromises()
+      expect(mocks.create.mock.calls[0]![0].parameters).toEqual({ amount: 999.99 })
+    }
+  )
+
   it.each([
     '{"count":0,"count":100}',
     String.raw`{"count":0,"details":[{"amount":999.99,"\u0061mount":1000}]}`

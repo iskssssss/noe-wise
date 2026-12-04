@@ -523,6 +523,36 @@ function decimalIdentity(literal: string): string {
   const scale = Number(exponent) - fraction.length + digits.length - significant.length
   return `${literal.startsWith('-') ? '-' : ''}${significant}e${scale}`
 }
+function losesNumericPrecision(literal: string, number: number) {
+  return (
+    !Number.isFinite(number) ||
+    (Number.isInteger(number) && !Number.isSafeInteger(number)) ||
+    decimalIdentity(literal) !== decimalIdentity(JSON.stringify(number))
+  )
+}
+function formParameters() {
+  const result = { ...parameters }
+  for (const field of inputFields.value ?? []) {
+    const raw = result[field.key]
+    if (field.choices || !['number', 'integer'].includes(field.type) || typeof raw !== 'string')
+      continue
+    const literal = raw.trim()
+    if (!literal) {
+      delete result[field.key]
+      continue
+    }
+    const target = 'parameter:' + field.key
+    if (!/^-?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(literal))
+      return rejectInput(target, `${field.label}必须是有效数值`)
+    const number = Number(literal)
+    if (losesNumericPrecision(literal, number))
+      return rejectInput(target, `${field.label}无法精确提交，请检查数值精度和范围`)
+    if (field.type === 'integer' && !Number.isInteger(number))
+      return rejectInput(target, `${field.label}必须是整数`)
+    result[field.key] = number
+  }
+  return result
+}
 function objectInput(text: string): Record<string, unknown> {
   let value: unknown
   try {
@@ -548,19 +578,18 @@ function objectInput(text: string): Record<string, unknown> {
     onLiteralValue(number: unknown, offset, length) {
       if (typeof number !== 'number') return
       const literal = text.slice(offset, offset + length)
-      if (
-        !Number.isFinite(number) ||
-        (Number.isInteger(number) && !Number.isSafeInteger(number)) ||
-        decimalIdentity(literal) !== decimalIdentity(JSON.stringify(number))
-      )
+      if (losesNumericPrecision(literal, number))
         throw Error('测试参数包含无法精确提交的数值，请检查数值范围')
     }
   })
   return value as Record<string, unknown>
 }
 function toggleJson(value: boolean) {
-  if (value) parameterJson.value = JSON.stringify(parameters, null, 2)
-  else {
+  if (value) {
+    const parsed = formParameters()
+    if (!parsed) return
+    parameterJson.value = JSON.stringify(parsed, null, 2)
+  } else {
     try {
       const parsed = objectInput(parameterJson.value)
       for (const [key, entry] of Object.entries(parsed)) {
@@ -911,12 +940,13 @@ async function startInitial() {
 function buildTestInput() {
   inputError.value = undefined
   if (!options.value || !source.value || !budget.value) throw Error('测试选项尚未就绪')
-  let parametersValue: Record<string, unknown>
+  let parametersValue: Record<string, unknown> | undefined
   try {
-    parametersValue = useJson.value ? objectInput(parameterJson.value) : { ...parameters }
+    parametersValue = useJson.value ? objectInput(parameterJson.value) : formParameters()
   } catch (reason) {
     return rejectInput('json', errorText(reason, '无法读取测试参数'))
   }
+  if (!parametersValue) return
   if (Object.hasOwn(parametersValue, 'user_input')) {
     const message = parametersValue.user_input
     if (typeof message !== 'string')
@@ -1918,22 +1948,22 @@ onBeforeUnmount(() => {
                       :label="typeof value === 'boolean' ? (value ? '是' : '否') : String(value)"
                     />
                   </ElSelect>
-                  <ElInputNumber
+                  <ElInput
                     v-else-if="['number', 'integer'].includes(field.type)"
                     v-described-by="
                       field.minimum !== undefined || field.maximum !== undefined
                         ? `${rangeId}-${index}`
                         : undefined
                     "
-                    :model-value="numberValue(parameters[field.key])"
-                    :precision="field.type === 'integer' ? 0 : undefined"
+                    :model-value="textValue(parameters[field.key])"
+                    inputmode="decimal"
                     :aria-label="field.label"
                     :aria-describedby="
                       field.minimum !== undefined || field.maximum !== undefined
                         ? `${rangeId}-${index}`
                         : undefined
                     "
-                    @update:model-value="parameters[field.key] = $event ?? undefined"
+                    @update:model-value="parameters[field.key] = $event"
                   />
                   <ElInput
                     v-else
