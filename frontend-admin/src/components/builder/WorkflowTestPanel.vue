@@ -910,7 +910,10 @@ function buildTestInput() {
   for (const field of inputFields.value ?? []) {
     const value = parametersValue[field.key]
     const target = useJson.value ? 'json' : 'parameter:' + field.key
-    if (field.required && (value === undefined || value === null || value === ''))
+    if (
+      field.required &&
+      (value === undefined || value === null || (!useJson.value && value === ''))
+    )
       return rejectInput(target, '请填写测试参数：' + field.label)
     if (typeof value === 'number') {
       if (field.minimum !== undefined && value < field.minimum)

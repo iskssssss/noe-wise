@@ -1784,6 +1784,26 @@ describe('真实Workflow测试面板边界', () => {
     await flushPromises()
     expect(mocks.create.mock.calls[0]![0].parameters).toEqual({ count: 0, urgent: false })
   })
+  it('JSON 中必传文本可以显式为空，并按原值创建测试', async () => {
+    const value = options()
+    value.inputSchema.required = ['user_input', 'customer', 'count']
+    mocks.options.mockResolvedValue(value)
+    const wrapper = render()
+    await flushPromises()
+    await button(wrapper, 'JSON 输入').trigger('click')
+    await dom()
+      .get('textarea[aria-label="测试参数 JSON"]')
+      .setValue('{"customer":"","count":0,"urgent":false}')
+    await dom().get('form').trigger('submit')
+    await flushPromises()
+    expect(mocks.create).toHaveBeenCalledOnce()
+    expect(mocks.create.mock.calls[0]![0].parameters).toEqual({
+      customer: '',
+      count: 0,
+      urgent: false
+    })
+    expect(mocks.submit).toHaveBeenCalledOnce()
+  })
   it('测试消息与必填参数的错误定位到字段，编辑后清除且修正前不创建或发送', async () => {
     const value = options()
     value.inputSchema.required = ['user_input', 'customer', 'count']
