@@ -1743,7 +1743,6 @@ const formTipId = useId()
         Boolean(c.history.pending_interactions.length)
       "
       @plan="startPlanning"
-      @goal-changed="c.refreshSessions"
       @selected="selectedWork = $event"
       @updated="c.updateWork"
       @update:model-value="panelChanged('tasks', $event)"
@@ -1767,6 +1766,7 @@ const formTipId = useId()
         Boolean(c.history.pending_interactions.length)
       "
       @plan="startPlanning"
+      @goal-changed="c.refreshSessions"
       @reference="c.reference"
       @task="openTask"
       @update:model-value="panelChanged('tools', $event)"
