@@ -1080,7 +1080,7 @@ describe('长文本粘贴附件接入', () => {
       await wrapper.get('form.composer-form').trigger('submit')
       await flushPromises()
       expect(holder.state.submit).toHaveBeenCalledTimes(1)
-      await wrapper.get('button[aria-label="移除引用"]').trigger('click')
+      await wrapper.get('button[aria-label="移除引用 原回答"]').trigger('click')
       expect(send.attributes('disabled')).toBeDefined()
     } finally {
       wrapper.unmount()

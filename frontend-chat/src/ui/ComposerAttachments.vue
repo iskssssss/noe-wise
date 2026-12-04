@@ -209,7 +209,7 @@ onBeforeUnmount(closePreview)
         text
         class="draft-reference-remove"
         :disabled="locked"
-        aria-label="移除引用"
+        :aria-label="`移除引用 ${item.label}`"
         title="移除引用"
         @click="emit('removeReference', index)"
         ><X :size="14" aria-hidden="true"
