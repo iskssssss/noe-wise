@@ -281,6 +281,27 @@ describe('成果文件差异与所选版本归属', () => {
       wrapper.unmount()
     }
   })
+
+  it('非空文件仅含未变更行时明确显示一致，不展开差异明细', async () => {
+    const { wrapper, select } = mountComparison(async () => ({
+      status: 'comparable',
+      changes: [{ type: 'unchanged', text: '北区库存：42' }]
+    }))
+    try {
+      await flushPromises()
+      select('基础文件').vm.$emit('update:modelValue', 'a:file-a')
+      select('目标文件').vm.$emit('update:modelValue', 'b:file-b')
+      await flushPromises()
+      await wrapper.get('.artifact-compare form').trigger('submit')
+      await flushPromises()
+      expect(wrapper.get('.artifact-compare [role="status"]').text()).toBe(
+        '两个文件的文本内容一致。'
+      )
+      expect(wrapper.find('.artifact-compare pre').exists()).toBe(false)
+    } finally {
+      wrapper.unmount()
+    }
+  })
 })
 
 describe('网页成果全屏预览', () => {

@@ -57,15 +57,16 @@ const baseFile = ref(''),
   targetFile = ref('')
 type FileDifference = {
   status: 'comparable' | 'binary' | 'too_large' | 'too_many_lines'
-  changes: { type: string; text: string }[]
+  changes: { type: 'added' | 'removed' | 'unchanged'; text: string }[]
 }
 const differences = ref<FileDifference>()
+const hasTextChanges = computed(() =>
+  differences.value?.changes.some((line) => line.type === 'added' || line.type === 'removed')
+)
 const differenceStatus = computed(() => {
   if (!differences.value) return ''
   const messages: Record<FileDifference['status'], string> = {
-    comparable: differences.value.changes.length
-      ? '文件文本差异如下。'
-      : '两个文件的文本内容一致。',
+    comparable: hasTextChanges.value ? '文件文本差异如下。' : '两个文件的文本内容一致。',
     binary: '所选文件包含非文本内容，无法显示文本差异；请下载后比较。',
     too_large: '文件超过在线比较大小限制，请下载后比较。',
     too_many_lines: '文件行数超过在线比较限制，请下载后比较。'
@@ -705,7 +706,10 @@ const formTipId = useId()
           >
         </form>
         <p v-if="differences" role="status">{{ differenceStatus }}</p>
-        <pre v-for="(change, index) in differences?.changes" :key="index" :class="change.type"
+        <pre
+          v-for="(change, index) in hasTextChanges ? differences?.changes : []"
+          :key="index"
+          :class="change.type"
           >{{ change.type === 'added' ? '+' : change.type === 'removed' ? '-' : ' ' }} {{
             change.text
           }}</pre>
