@@ -254,6 +254,68 @@ it.each([false, true])(
     } else expect(wrapper.text()).toContain('新增历史修订')
   }
 )
+it('发布历史页收到回执后若详情读取失败，重新读取会同步当前发布且不重复提交', async () => {
+  const prior = {
+    revision_id: '122',
+    revision: 2,
+    name: '旧发布配置',
+    published_at: '2026-10-29T10:00:00Z',
+    current: true
+  }
+  const published = {
+    revision_id: '123',
+    revision: 3,
+    name: '新发布配置',
+    published_at: '2026-10-30T10:00:00Z',
+    current: true
+  }
+  mocks.get.mockResolvedValue({ ...detail(), has_draft_changes: true })
+  mocks.publications.mockResolvedValue({ items: [prior] })
+  mocks.publishWithReceipt.mockImplementationOnce(async (command) => {
+    mocks.get
+      .mockRejectedValueOnce(new Error('详情暂不可读'))
+      .mockResolvedValue({ ...detail(), name: '重新读取后的智能体', published_revision: 3 })
+    mocks.publications.mockResolvedValue({ items: [published, { ...prior, current: false }] })
+    return {
+      ...command,
+      publication_id: published.revision_id,
+      revision: published.revision,
+      published_at: published.published_at
+    }
+  })
+  await render()
+  await wrapper
+    .findAll('[role="tab"]')
+    .find((tab) => tab.text() === '发布历史')!
+    .trigger('click')
+  await flushPromises()
+  const historyRows = () =>
+    wrapper.findAll('tbody tr').map((row) => {
+      const cells = row.findAll('td')
+      return [cells[1]!.text(), cells[3]!.text()]
+    })
+  expect(historyRows()).toEqual([['旧发布配置', '当前发布']])
+
+  await button('发布').trigger('click')
+  await flushPromises()
+  expect(wrapper.text()).toContain('发布已确认：修订 3')
+  expect(wrapper.text()).toContain('操作已完成，当前显示内容尚未更新')
+  expect(button('继续原操作')).toBeUndefined()
+
+  await button('重新读取').trigger('click')
+  await flushPromises()
+  expect(wrapper.text()).toContain('重新读取后的智能体')
+  expect(mocks.publishWithReceipt).toHaveBeenCalledExactlyOnceWith({
+    agent_id: 'agent-1',
+    request_id: expect.any(String)
+  })
+  expect(mocks.publish).not.toHaveBeenCalled()
+  expect(mocks.saveAndPublish).not.toHaveBeenCalled()
+  expect(historyRows()).toEqual([
+    ['新发布配置', '当前发布'],
+    ['旧发布配置', '历史发布']
+  ])
+})
 it('刷新后自动只读核对原发布并恢复编辑', async () => {
   await startUnknown()
   const command = mocks.saveAndPublish.mock.calls[0]![0] as AgentSaveAndPublishCommand

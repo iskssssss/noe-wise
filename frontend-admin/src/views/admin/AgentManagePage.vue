@@ -1734,7 +1734,7 @@ async function acceptPublication(
     message.success(
       `智能体已${operation.kind === 'publish' ? '发布' : '保存并发布'}，修订 ${value.revision}`
     )
-    if (activeTab.value === 'history') await publicationHistory.reload()
+    await loadPublications(activeTab.value)
     return next
   }
 }
@@ -2036,7 +2036,10 @@ async function refreshAgent() {
     )
       return
     const next = await reload()
-    if (next) fill(next)
+    if (next) {
+      fill(next)
+      await loadPublications(activeTab.value)
+    }
   })
 }
 const publicationHistory = useResource(
