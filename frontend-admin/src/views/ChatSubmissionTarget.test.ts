@@ -60,7 +60,7 @@ vi.mock('../api', () => ({
       mediaContent: mocks.mediaContent
     },
     agents: {
-      list: mocks.agentList
+      trialTargets: mocks.agentList
     },
     teams: { list: mocks.teamList }
   }
@@ -76,9 +76,7 @@ let wrapper: VueWrapper | undefined
 beforeEach(() => {
   vi.clearAllMocks()
   mocks.query = {}
-  mocks.agentList.mockResolvedValue({
-    items: [{ id: '101', name: '已发布智能体', status: 'published' }]
-  })
+  mocks.agentList.mockResolvedValue([{ id: '101', name: '已发布智能体' }])
   mocks.teamList.mockResolvedValue([{ id: '202', name: '已发布团队', status: 'published' }])
   sessionStorage.clear()
   mocks.createSession.mockImplementation(async (request_id: string) => ({
@@ -211,7 +209,7 @@ describe('唯一可用对话对象', () => {
     expect(mocks.createSession).not.toHaveBeenCalled()
   })
   it('唯一对象为团队时同样预选', async () => {
-    mocks.agentList.mockResolvedValueOnce({ items: [] })
+    mocks.agentList.mockResolvedValueOnce([])
     await open()
     expect(
       wrapper!

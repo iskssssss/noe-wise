@@ -202,6 +202,32 @@ class AgentManagementApplicationServiceTest {
     }
 
     @Test
+    void trialTargetsUsePublishedNamesAndKeepManagedInstanceIdentity() {
+        when(access.resourceFilter("agent", "read"))
+                .thenReturn(new FoundationAccess.ResourceFilter(false, List.of("9", "10", "11", "12")));
+        var edited = agent("未发布的改名");
+        edited.setPublishedRevisionId(101L);
+        var managed = agent("公共部署的机构名称");
+        managed.setId(10L);
+        managed.setPublishedRevisionId(102L);
+        var testAgent = agent("工作流测试");
+        testAgent.setId(11L);
+        testAgent.setPublishedRevisionId(103L);
+        var draft = agent("首次草稿");
+        draft.setId(12L);
+        draft.setStatus("draft");
+        when(agents.list(any(Wrapper.class))).thenReturn(List.of(edited, managed, testAgent, draft));
+        when(tests.ownedAgentIds(7, List.of(9L, 10L, 11L, 12L))).thenReturn(Set.of(11L));
+        when(agents.managedDefinitionAgentIds(7, List.of(9L, 10L))).thenReturn(Set.of(10L));
+        when(publications.currentNames(7, List.of(9L))).thenReturn(Map.of(9L, "当前发布名称"));
+
+        assertThat(service.trialTargets(caller)).containsExactly(
+                new AgentManagementContracts.TrialTarget(9L, "当前发布名称"),
+                new AgentManagementContracts.TrialTarget(10L, "公共部署的机构名称"));
+        verify(publications, never()).currentPublishedAll(org.mockito.ArgumentMatchers.anyLong(), any());
+    }
+
+    @Test
     @SuppressWarnings("unchecked")
     void managementViewDetachesNestedOpenConfigurationFromStoredDraft() {
         AgentDO stored = agent("current");

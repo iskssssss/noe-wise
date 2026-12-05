@@ -148,6 +148,14 @@ public class AgentPublicationService {
         return publications.history(tenantId, agentId);
     }
 
+    /** 调试选择器只读取已发布名称，不解析执行配置或公共部署依赖。 */
+    public Map<Long, String> currentNames(long tenantId, List<Long> agentIds) {
+        if (agentIds.isEmpty()) return Map.of();
+        Map<Long, String> names = new LinkedHashMap<>();
+        for (var row : publications.currentNames(tenantId, agentIds)) names.put(row.agentId(), row.name());
+        return names;
+    }
+
     private AgentPublicationMapper.Row requireRow(AgentPublicationMapper.Row row) {
         if (row == null) throw new ApiException(HttpStatus.NOT_FOUND, "Agent 发布修订不存在");
         return row;

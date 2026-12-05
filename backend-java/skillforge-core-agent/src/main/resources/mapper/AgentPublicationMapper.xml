@@ -34,4 +34,10 @@
     WHERE a.tenant_id=#{tenantId} AND a.status='published' AND a.id IN
     <foreach collection="agentIds" item="agentId" open="(" separator="," close=")">#{agentId}</foreach>
   </select>
+  <select id="currentNames" resultType="com.skillforge.core.agent.mapper.AgentPublicationMapper$CurrentName">
+    SELECT p.agent_id,p.snapshot-&gt;'agent'-&gt;&gt;'name' AS name FROM nw_agent_publications p
+    JOIN nw_agents a ON a.tenant_id=p.tenant_id AND a.id=p.agent_id AND a.published_revision_id=p.id
+    WHERE a.tenant_id=#{tenantId} AND a.status='published' AND a.id IN
+    <foreach collection="agentIds" item="agentId" open="(" separator="," close=")">#{agentId}</foreach>
+  </select>
 </mapper>

@@ -59,7 +59,7 @@ vi.mock('../api', () => ({
       previewTicket: mocks.previewTicket,
       collaboration: mocks.collaboration
     },
-    agents: { list: async () => ({ items: [] }) },
+    agents: { trialTargets: async () => [] },
     teams: { list: async () => [] }
   }
 }))

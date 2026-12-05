@@ -36,7 +36,7 @@ vi.mock('../api', () => ({
       observeSession: mocks.observe,
       submit: mocks.submit
     },
-    agents: { list: async () => ({ items: [] }) },
+    agents: { trialTargets: async () => [] },
     teams: { list: async () => [] }
   }
 }))

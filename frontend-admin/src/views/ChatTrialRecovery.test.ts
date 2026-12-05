@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
   ],
   users: vi.fn(),
   agents: vi.fn(),
+  trialTargets: vi.fn(),
   teams: vi.fn(),
   sessions: vi.fn(),
   history: vi.fn(),
@@ -40,7 +41,7 @@ vi.mock('../api', () => ({
       submit: mocks.submit,
       closeSession: mocks.close
     },
-    agents: { list: mocks.agents },
+    agents: { list: mocks.agents, trialTargets: mocks.trialTargets },
     teams: { list: mocks.teams }
   }
 }))
@@ -71,12 +72,10 @@ beforeEach(() => {
     'foundation.teams.read'
   )
   mocks.users.mockResolvedValue([{ id: 'user-1', display_name: '用户' }])
-  mocks.agents.mockResolvedValue({
-    items: [
-      { id: 'agent-1', name: '一号', status: 'published' },
-      { id: 'agent-2', name: '二号', status: 'published' }
-    ]
-  })
+  mocks.trialTargets.mockResolvedValue([
+    { id: 'agent-1', name: '一号' },
+    { id: 'agent-2', name: '二号' }
+  ])
   mocks.teams.mockResolvedValue([{ id: 'team-1', name: '团队', status: 'published' }])
   mocks.sessions.mockResolvedValue([{ session_id: 'session-1' }])
   mocks.history.mockResolvedValue({
@@ -102,6 +101,19 @@ async function setup() {
   await flushPromises()
 }
 describe('智能体试用目录恢复与权限', () => {
+  it('从配置页试用时按原身份显示发布目录的名称', async () => {
+    mocks.agents.mockResolvedValueOnce({
+      items: [{ id: 'agent-1', name: '尚未发布的草稿名称', status: 'published' }]
+    })
+    mocks.trialTargets.mockResolvedValueOnce([{ id: 'agent-1', name: '当前发布名称' }])
+    await setup()
+    const target = select('选择智能体或团队')
+    expect(target.props('modelValue')).toBe('agent:agent-1')
+    expect(target.findComponent({ name: 'ElOption' }).props('label')).toBe('当前发布名称')
+    expect(mocks.trialTargets).toHaveBeenCalledOnce()
+    expect(mocks.agents).not.toHaveBeenCalled()
+    expect(mocks.submit).not.toHaveBeenCalled()
+  })
   it('历史读取失败不丢失已加载的用户和预选智能体，单独重试历史', async () => {
     mocks.sessions.mockRejectedValueOnce(new Error('连接中断'))
     await setup()
@@ -114,12 +126,12 @@ describe('智能体试用目录恢复与权限', () => {
     retry.click()
     await flushPromises()
     expect(mocks.sessions).toHaveBeenCalledTimes(2)
-    expect(mocks.agents).toHaveBeenCalledTimes(1)
+    expect(mocks.trialTargets).toHaveBeenCalledTimes(1)
     expect(select('选择智能体或团队').props('modelValue')).toBe('agent:agent-1')
   })
   it('四项读取同时失败只产生一条顶部消息，手动关闭后恢复入口仍可用', async () => {
     mocks.users.mockRejectedValueOnce(new Error('用户失败'))
-    mocks.agents.mockRejectedValueOnce(new Error('智能体失败'))
+    mocks.trialTargets.mockRejectedValueOnce(new Error('智能体失败'))
     mocks.teams.mockRejectedValueOnce(new Error('团队失败'))
     mocks.sessions.mockRejectedValueOnce(new Error('历史失败'))
     await setup()
@@ -152,10 +164,8 @@ describe('智能体试用目录恢复与权限', () => {
     expect(wrapper.text()).not.toContain('已预选智能体')
   })
   it('智能体目录迟到时不覆盖已加载会话的目标', async () => {
-    let resolveAgents!: (value: {
-      items: Array<{ id: string; name: string; status: string }>
-    }) => void
-    mocks.agents.mockImplementationOnce(
+    let resolveAgents!: (value: Array<{ id: string; name: string }>) => void
+    mocks.trialTargets.mockImplementationOnce(
       () =>
         new Promise((resolve) => {
           resolveAgents = resolve
@@ -164,7 +174,7 @@ describe('智能体试用目录恢复与权限', () => {
     await setup()
     select('历史会话').vm.$emit('change', 'session-1')
     await flushPromises()
-    resolveAgents({ items: [{ id: 'agent-1', name: '一号', status: 'published' }] })
+    resolveAgents([{ id: 'agent-1', name: '一号' }])
     await flushPromises()
     expect(select('选择智能体或团队').props('modelValue')).toBe('team:team-1')
     expect(wrapper.text()).not.toContain('已预选智能体')

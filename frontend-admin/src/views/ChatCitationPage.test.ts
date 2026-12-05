@@ -34,7 +34,7 @@ vi.mock('../api', () => ({
       artifacts: async () => [],
       collaboration: async () => ({})
     },
-    agents: { list: async () => ({ items: [] }) },
+    agents: { trialTargets: async () => [] },
     teams: { list: async () => [] }
   }
 }))

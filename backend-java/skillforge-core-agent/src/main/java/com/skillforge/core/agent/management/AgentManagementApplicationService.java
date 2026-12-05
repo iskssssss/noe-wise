@@ -93,6 +93,31 @@ public class AgentManagementApplicationService {
 
     /** 授权范围来自宿主当前可信主体；查询、排序与测试资源隔离由所属领域执行。 */
     public List<AgentManagementContracts.Agent> list(AgentManagementContracts.Caller caller) {
+        var agents = readableAgents(caller);
+        Map<Long, String> templateNames = loadTemplateNames(agents);
+        var managedAgentIds = agentService.managedDefinitionAgentIds(caller.tenantId(), agents.stream().map(AgentDO::getId).toList());
+        return agents.stream().map(agent -> view(agent, agent.getTemplateId() == null
+                ? null : templateNames.get(agent.getTemplateId()), managedAgentIds.contains(agent.getId()))).toList();
+    }
+
+    /** 调试选择器展示发布名称；公共托管实例沿用运行时读取的机构实例名称。 */
+    public List<AgentManagementContracts.TrialTarget> trialTargets(AgentManagementContracts.Caller caller) {
+        var agents = readableAgents(caller).stream()
+                .filter(agent -> AgentStatus.PUBLISHED.code().equals(agent.getStatus())
+                        && agent.getPublishedRevisionId() != null)
+                .toList();
+        var managedAgentIds = agentService.managedDefinitionAgentIds(caller.tenantId(), agents.stream().map(AgentDO::getId).toList());
+        var publishedNames = publications.currentNames(caller.tenantId(), agents.stream().map(AgentDO::getId)
+                .filter(id -> !managedAgentIds.contains(id)).toList());
+        var targets = new java.util.ArrayList<AgentManagementContracts.TrialTarget>();
+        for (var agent : agents) {
+            String name = managedAgentIds.contains(agent.getId()) ? agent.getName() : publishedNames.get(agent.getId());
+            if (name != null) targets.add(new AgentManagementContracts.TrialTarget(agent.getId(), name));
+        }
+        return List.copyOf(targets);
+    }
+
+    private List<AgentDO> readableAgents(AgentManagementContracts.Caller caller) {
         requireCaller(caller);
         long tenantId = caller.tenantId();
         var scope = caller.external() ? new FoundationAccess.ResourceFilter(true, List.of()) : access.resourceFilter("agent", "read");
@@ -103,11 +128,7 @@ public class AgentManagementApplicationService {
         }
         List<AgentDO> candidates = agentService.list(query.orderByDesc(AgentDO::getCreatedAt));
         var testAgentIds = tests.ownedAgentIds(tenantId, candidates.stream().map(AgentDO::getId).toList());
-        List<AgentDO> agents = candidates.stream().filter(agent -> !testAgentIds.contains(agent.getId())).toList();
-        Map<Long, String> templateNames = loadTemplateNames(agents);
-        var managedAgentIds = agentService.managedDefinitionAgentIds(tenantId, agents.stream().map(AgentDO::getId).toList());
-        return agents.stream().map(agent -> view(agent, agent.getTemplateId() == null
-                ? null : templateNames.get(agent.getTemplateId()), managedAgentIds.contains(agent.getId()))).toList();
+        return candidates.stream().filter(agent -> !testAgentIds.contains(agent.getId())).toList();
     }
 
     /** 团队候选沿用当前资源读取范围，只提供执行实际采用的发布配置。 */

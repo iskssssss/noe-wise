@@ -978,7 +978,6 @@ import { chatProcessZhCN } from '@skillforge/shared/i18n/chatProcess.zh-CN'
 import { statusLabel } from '@skillforge/shared/admin/presentation'
 import {
   api,
-  type AgentItem,
   type Team,
   type ChatEndUserItem,
   type ChatHistoryResponse,
@@ -1106,7 +1105,7 @@ const readOnly = computed(
 const { busy, error, run } = useTask(),
   readError = ref(''),
   endUsers = ref<ChatEndUserItem[]>([]),
-  agents = ref<AgentItem[]>([]),
+  agents = ref<Awaited<ReturnType<typeof api.agents.trialTargets>>>([]),
   teams = ref<Team[]>([]),
   sessions = ref<Awaited<ReturnType<typeof api.chat.sessions>>>([]),
   endUserId = ref(''),
@@ -1429,7 +1428,7 @@ function selectOnlyTarget() {
 async function loadAgents() {
   agentCatalogReady.value = false
   await agentsTask.run(async () => {
-    agents.value = (await api.agents.list()).items.filter((agent) => agent.status === 'published')
+    agents.value = await api.agents.trialTargets()
     trialChecked.value = true
     if (
       trialAgentId &&

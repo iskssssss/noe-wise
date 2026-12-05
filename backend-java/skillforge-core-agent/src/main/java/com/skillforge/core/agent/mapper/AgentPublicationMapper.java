@@ -22,8 +22,10 @@ public interface AgentPublicationMapper {
             @Param("revision") int revision);
     List<History> history(@Param("tenantId") long tenantId, @Param("agentId") long agentId);
     List<Row> current(@Param("tenantId") long tenantId, @Param("agentIds") List<Long> agentIds);
+    List<CurrentName> currentNames(@Param("tenantId") long tenantId, @Param("agentIds") List<Long> agentIds);
     record RequestRow(Long id, Long agentId, int revision, Instant publishedAt,
             java.util.UUID requestId, String requestFingerprint, String requestActorRef) { }
     record Row(Long id, Long agentId, int revision, String snapshot, Instant publishedAt) { }
     record History(Long id, int revision, String name, Instant publishedAt) { }
+    record CurrentName(Long agentId, String name) { }
 }

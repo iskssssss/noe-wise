@@ -4,7 +4,10 @@ import { ElSelect } from 'element-plus'
 import ChatPage from './ChatPage.vue'
 vi.mock('../stores/auth', () => ({
   useAuthStore: () => ({
+    identityVersion: 1,
     user: {
+      tenant_id: '1',
+      sub: 'member-1',
       permissions: [
         'foundation.sessions.read',
         'foundation.sessions.create',
@@ -36,14 +39,19 @@ vi.mock('../api', () => ({
         target_agent_id: '101',
         closed: false
       }),
-      history: async () => ({ messages: [], pending_interactions: [], has_more: false }),
+      history: async (id: string) => ({
+        session_id: id,
+        messages: [],
+        pending_interactions: [],
+        has_more: false
+      }),
       observeSession: mocks.observe,
       browserDevices: mocks.devices,
       browserTasks: mocks.tasks,
       browserPair: mocks.pair,
       browserCancel: mocks.cancel
     },
-    agents: { list: async () => ({ items: [] }) },
+    agents: { trialTargets: async () => [] },
     teams: { list: async () => [] }
   }
 }))

@@ -55,6 +55,8 @@ public final class AgentManagementContracts {
 
     public record Revision(long id, int revision, Instant publishedAt, String name, boolean current) { }
 
+    public record TrialTarget(long id, String name) { }
+
     /** 开放业务配置保留原值和空值，递归隔离 JSON 对象与列表的可变引用。 */
     static Map<String, Object> immutableConfig(Map<String, Object> value) {
         if (value == null) return null;

@@ -1228,6 +1228,7 @@ export const api = {
       const response = await get<{ total: number; items: AgentItemWire[] }>('/agents')
       return { ...response, items: response.items.map(mapAgentItem) }
     },
+    trialTargets: () => get<Pick<AgentItem, 'id' | 'name'>[]>('/agents/trial-targets'),
     published: async () => {
       const response = await get<{ total: number; items: AgentItemWire[] }>('/agents/published')
       return { ...response, items: response.items.map(mapAgentItem) }

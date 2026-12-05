@@ -10,6 +10,7 @@ import com.skillforge.core.agent.dto.response.AgentItemResponse;
 import com.skillforge.core.agent.dto.response.AgentListResponse;
 import com.skillforge.core.agent.dto.response.AgentPublishResponse;
 import com.skillforge.core.agent.dto.response.AgentSaveAndPublishResponse;
+import java.util.List;
 import java.util.UUID;
 import com.skillforge.core.agent.dto.response.AgentRevisionListResponse;
 import com.skillforge.core.agent.dto.response.AgentTemplateItemResponse;
@@ -42,6 +43,14 @@ public class AgentManagementService {
     public AgentListResponse listAgents() {
         var items = agents.list(caller());
         return new AgentListResponse(items.size(), items.stream().map(this::agentItem).toList());
+    }
+
+    public record TrialTarget(String id, String name) { }
+
+    public List<TrialTarget> trialTargets() {
+        return agents.trialTargets(caller()).stream()
+                .map(target -> new TrialTarget(Long.toString(target.id()), target.name()))
+                .toList();
     }
 
     public AgentListResponse publishedAgents() {
