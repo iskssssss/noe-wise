@@ -200,6 +200,87 @@ describe('机构日常任务简化', () => {
     expect(document.body.textContent).toContain('已核对回复')
     expect(document.body.textContent).toContain('此工单已结束')
   })
+  it('刷新工单状态合并最新消息并保留已加载历史和分页位置', async () => {
+    const assigned = { ...ticket, status: 'assigned', assigned_to: 'member', revision: 3 }
+    const resolved = { ...assigned, status: 'resolved', resolution_note: '已核对资料', revision: 4 }
+    const message = (id: string, content: string, created_at: string) => ({
+      message_id: id,
+      role: 'user',
+      content,
+      created_at
+    })
+    const latest = message('latest', '最近消息', '2026-01-03')
+    const earlier = message('earlier', '较早消息正文', '2026-01-02')
+    const earliest = message('earliest', '最早消息正文', '2026-01-01')
+    const refreshed = {
+      ticket: resolved,
+      messages: [latest, message('fresh', '刷新后的新消息', '2026-01-04')],
+      replies: [],
+      has_more: true,
+      next_before_message_id: 'latest'
+    }
+    mocks.handoffDetail
+      .mockResolvedValueOnce({
+        ticket: assigned,
+        messages: [latest],
+        replies: [],
+        has_more: true,
+        next_before_message_id: 'latest'
+      })
+      .mockResolvedValueOnce({
+        ticket: assigned,
+        messages: [earlier],
+        replies: [],
+        has_more: true,
+        next_before_message_id: 'earlier'
+      })
+      .mockResolvedValueOnce(refreshed)
+      .mockResolvedValueOnce({
+        ticket: resolved,
+        messages: [earliest],
+        replies: [],
+        has_more: false
+      })
+      .mockResolvedValueOnce(refreshed)
+
+    const wrapper = render(HandoffPage)
+    await flushPromises()
+    await button(wrapper, '查看工单').trigger('click')
+    await flushPromises()
+    expect(mocks.handoffDetail).toHaveBeenNthCalledWith(1, 'ticket-1')
+    expect(document.body.textContent).toContain('最近消息')
+    expect(document.body.textContent).not.toContain('较早消息正文')
+
+    await button(wrapper, '加载较早消息').trigger('click')
+    await flushPromises()
+    expect(mocks.handoffDetail).toHaveBeenNthCalledWith(2, 'ticket-1', 'latest')
+    expect(document.body.textContent).toContain('较早消息正文')
+
+    await button(wrapper, '刷新状态').trigger('click')
+    await flushPromises()
+    expect(mocks.handoffDetail).toHaveBeenNthCalledWith(3, 'ticket-1')
+    expect(document.body.textContent).toContain('已核对资料')
+    expect(document.body.textContent).toContain('此工单已结束')
+    expect(document.body.textContent).toContain('刷新后的新消息')
+    expect(document.body.textContent).toContain('较早消息正文')
+    expect(document.body.textContent?.match(/最近消息/g)).toHaveLength(1)
+
+    await button(wrapper, '加载较早消息').trigger('click')
+    await flushPromises()
+    expect(mocks.handoffDetail).toHaveBeenNthCalledWith(4, 'ticket-1', 'earlier')
+    expect(document.body.textContent).toContain('最早消息正文')
+    expect(document.body.textContent).not.toContain('加载较早消息')
+
+    await button(wrapper, '刷新状态').trigger('click')
+    await flushPromises()
+    expect(mocks.handoffDetail).toHaveBeenNthCalledWith(5, 'ticket-1')
+    expect(document.body.textContent).toContain('最早消息正文')
+    expect(document.body.textContent).toContain('刷新后的新消息')
+    expect(document.body.textContent).not.toContain('加载较早消息')
+    expect(mocks.accept).not.toHaveBeenCalled()
+    expect(mocks.reply).not.toHaveBeenCalled()
+    expect(mocks.resolve).not.toHaveBeenCalled()
+  })
   it('手动刷新覆盖在途自动读取，旧结果不能回写', async () => {
     const current = {
       ticket: { ...ticket, status: 'assigned', assigned_to: 'member', revision: 3 },

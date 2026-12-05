@@ -542,20 +542,45 @@ async function refreshDetail() {
     replyObservationFailed.value = false
   })
 }
+function mergeLatestDetail(
+  current: HandoffDetail,
+  latest: HandoffDetail
+): HandoffDetail | undefined {
+  if (!current.messages.length) return latest
+  const messages = new Map(current.messages.map((item) => [item.message_id, item]))
+  if (latest.has_more && !latest.messages.some((item) => messages.has(item.message_id))) return
+  for (const item of latest.messages) messages.set(item.message_id, item)
+  return {
+    ...latest,
+    messages: [...messages.values()],
+    has_more: current.has_more,
+    next_before_message_id: current.next_before_message_id
+  }
+}
 async function readDetail() {
-  if (!detail.value) return
+  const ticket = detail.value?.ticket
+  if (!ticket) return
   const owner = subject(),
     identity = auth.identityVersion,
     session = getSessionId()
-  const next = await api.handoff.detail(detail.value.ticket.id)
-  if (
-    disposed ||
-    subject() !== owner ||
-    auth.identityVersion !== identity ||
-    getSessionId() !== session
-  )
-    return
-  detail.value = next
+  const readLatest = async () => {
+    const next = await api.handoff.detail(ticket.id)
+    const current = detail.value
+    if (
+      disposed ||
+      subject() !== owner ||
+      auth.identityVersion !== identity ||
+      getSessionId() !== session ||
+      current?.ticket.id !== ticket.id
+    )
+      return false
+    if (next.ticket.id !== ticket.id || next.ticket.session_id !== ticket.session_id)
+      throw Error('工单与原会话不匹配')
+    // 最新页出现缺口时，从新窗口重新分页。
+    detail.value = mergeLatestDetail(current, next) ?? next
+    return true
+  }
+  if (!(await readLatest())) return
   detailOwner = { subject: owner, identity, session }
   refreshRequired.value = false
   if (pendingAction.value) {
@@ -563,9 +588,7 @@ async function readDetail() {
     const receipt = await api.handoff.actionReceipt(action.id, action.commandId)
     if (acceptActionReceipt(receipt, action, owner)) {
       refreshRequired.value = true
-      const confirmed = await api.handoff.detail(action.id)
-      if (disposed || subject() !== owner) return
-      detail.value = confirmed
+      if (!(await readLatest())) return
       refreshRequired.value = false
       await reload()
     }
@@ -670,19 +693,11 @@ function scheduleReplyObservation() {
         replyObservationFailed.value = true
         return
       }
-      if (
-        current.messages.length &&
-        next.has_more &&
-        !next.messages.some((item) =>
-          current.messages.some((old) => old.message_id === item.message_id)
-        )
-      ) {
+      const merged = mergeLatestDetail(current, next)
+      if (!merged) {
         replyObservationFailed.value = true
         return
       }
-      const messagesById = new Map(current.messages.map((item) => [item.message_id, item]))
-      for (const item of next.messages) messagesById.set(item.message_id, item)
-      const messages = [...messagesById.values()]
       for (const id of observedReplies) {
         const reply = next.replies.find(
           (item) => item.command_id === id && item.ticket_id === current.ticket.id
@@ -691,16 +706,11 @@ function scheduleReplyObservation() {
           reply?.status === 'rejected' ||
           (reply?.status === 'committed' &&
             reply.source_event_id &&
-            messages.some((item) => item.message_id === reply.source_event_id))
+            merged.messages.some((item) => item.message_id === reply.source_event_id))
         )
           observedReplies.delete(id)
       }
-      detail.value = {
-        ...next,
-        messages,
-        has_more: current.has_more,
-        next_before_message_id: current.next_before_message_id
-      }
+      detail.value = merged
     } catch (cause) {
       if (cause instanceof HttpClientError) cause.claimFeedback()
       if (valid()) replyObservationFailed.value = true
