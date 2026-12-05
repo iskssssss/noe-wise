@@ -2,6 +2,7 @@ package com.skillforge.core.workflow;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
@@ -63,6 +64,24 @@ class WorkflowInstallationValidatorTest {
 
         assertEquals(HttpStatus.UNPROCESSABLE_ENTITY, rejected.getStatus());
         org.junit.jupiter.api.Assertions.assertTrue(rejected.getMessage().contains("最多只能有一条默认连线"));
+        org.mockito.Mockito.verifyNoInteractions(catalog, registry, targets, installations);
+    }
+
+    @Test
+    void rejectsAnEndNodeWithAnOutgoingEdgeBeforeResolvingInstallationBindings() {
+        Map<String, Object> definition = Map.of(
+                "entry", "start",
+                "nodes", List.of(Map.of("id", "start", "type", "start"),
+                        Map.of("id", "end", "type", "end"),
+                        Map.of("id", "output", "type", "output", "message", "不能执行")),
+                "edges", List.of(Map.of("from", "start", "to", "end"),
+                        Map.of("from", "end", "to", "output")));
+
+        var rejected = assertThrows(ApiException.class, () -> validator.validateForExecution(
+                TENANT, 11L, definition, WorkflowInstallationBindings.empty()));
+
+        assertEquals(HttpStatus.UNPROCESSABLE_ENTITY, rejected.getStatus());
+        assertTrue(rejected.getMessage().contains("结束节点 end 不能有出边"));
         org.mockito.Mockito.verifyNoInteractions(catalog, registry, targets, installations);
     }
 

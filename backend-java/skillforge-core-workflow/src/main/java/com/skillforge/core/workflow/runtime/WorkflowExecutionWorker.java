@@ -91,11 +91,15 @@ final class WorkflowExecutionWorker {
             com.skillforge.core.workflow.execution.WorkflowDefinitionContract.validate(WorkflowCheckpointCodec.object(binding.definitionJson()));
             workflow=parser.parse(binding.workflowKey(),WorkflowCheckpointCodec.object(binding.definitionJson()));
         } catch (WorkflowDefinitionContract.HumanResponseDestinationRejected
-                | WorkflowDefinitionContract.DuplicateDefaultEdgeRejected rejected) {
+                | WorkflowDefinitionContract.DuplicateDefaultEdgeRejected
+                | WorkflowDefinitionContract.EndOutboundEdgeRejected rejected) {
             // 已冻结定义的确定配置错误，尚未执行节点；不能作为 UNKNOWN 反复恢复。
             var prior=current.get();
-            String reason = rejected instanceof WorkflowDefinitionContract.DuplicateDefaultEdgeRejected
-                    ? "workflow_duplicate_default_edge" : "workflow_result_destination_rejected";
+            String reason = switch (rejected) {
+                case WorkflowDefinitionContract.DuplicateDefaultEdgeRejected ignored -> "workflow_duplicate_default_edge";
+                case WorkflowDefinitionContract.EndOutboundEdgeRejected ignored -> "workflow_end_outbound_edge";
+                default -> "workflow_result_destination_rejected";
+            };
             return applied(ledger.transition(ExecutionCommands.transition(prior,lease,WorkflowExecutionState.FAILED,
                     prior.checkpoint(),Optional.empty(),Optional.of(result(prior)),
                     Optional.of(reason),event(prior,"configuration-failed"),clock.instant())));

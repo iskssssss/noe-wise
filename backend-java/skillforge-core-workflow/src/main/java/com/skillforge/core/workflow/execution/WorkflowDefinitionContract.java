@@ -171,6 +171,17 @@ public final class WorkflowDefinitionContract {
         public int edgeIndex() { return edgeIndex; }
     }
 
+    public static final class EndOutboundEdgeRejected extends IllegalArgumentException {
+        private final int edgeIndex;
+
+        EndOutboundEdgeRejected(int edgeIndex, String from) {
+            super("结束节点 " + from + " 不能有出边，请将后续节点连接到结束节点之前");
+            this.edgeIndex = edgeIndex;
+        }
+
+        public int edgeIndex() { return edgeIndex; }
+    }
+
     static boolean isHumanResponseDestination(String target) {
         return target != null && target.matches("(?:state|extracted)(?:\\.[A-Za-z][A-Za-z0-9_]*)?");
     }
@@ -198,9 +209,11 @@ public final class WorkflowDefinitionContract {
         for (Object raw : nodes) {
             if (raw instanceof Map<?, ?> node && node.get("id") instanceof String id) nodeIds.add(id);
         }
+        Set<String> endNodes = new HashSet<>();
         for (int index = 0; index < nodes.size(); index++) {
             var node = object(nodes.get(index), "node");
             String type = text(node, "type");
+            if ("end".equals(type) && node.get("id") instanceof String id) endNodes.add(id);
             if (type.equals("menu")) validateMenuActions(node, index, nodeIds);
             if (node.get("on_error") != null) validateFailureRoute(node, index, nodeIds);
             if (type.equals("tool") && !tools.containsKey(text(node, "tool"))) throw invalid("tool 节点引用未声明工具");
@@ -235,11 +248,12 @@ public final class WorkflowDefinitionContract {
         if (definition.get("edges") instanceof List<?> edges) {
             Set<String> defaultSources = new HashSet<>();
             for (int index = 0; index < edges.size(); index++) {
-                if (edges.get(index) instanceof Map<?, ?> edge
-                        && edge.get("from") instanceof String from
-                        && !from.isBlank()
-                        && WorkflowCondition.isDefault(edge.get("condition"))
-                        && !defaultSources.add(from)) {
+                if (!(edges.get(index) instanceof Map<?, ?> edge)
+                        || !(edge.get("from") instanceof String from) || from.isBlank()) {
+                    continue;
+                }
+                if (endNodes.contains(from)) throw new EndOutboundEdgeRejected(index, from);
+                if (WorkflowCondition.isDefault(edge.get("condition")) && !defaultSources.add(from)) {
                     throw new DuplicateDefaultEdgeRejected(index, from);
                 }
             }

@@ -144,6 +144,48 @@ class SdkWorkflowPortalTest {
         assertEquals(0, nodes.get());
     }
 
+    @Test void frozenDefinitionWithAnOutgoingEndEdgeFailsOnceBeforeExecutingAnyNode() throws Exception {
+        install(3, """
+                {"entry":"start",
+                 "nodes":[{"id":"start","type":"start"},{"id":"end","type":"end"},
+                          {"id":"output","type":"output","message":"must-not-run-after-end"}],
+                 "edges":[{"from":"start","to":"end"},{"from":"end","to":"output"}]}
+                """);
+        var f = fixture("end-outbound-edge", 3);
+        var execution = f.request().executionRef();
+        var failed = assertInstanceOf(WorkflowResult.Failed.class,
+                portal().dispatchRegistered(f.registered(), f.prepared(), f.request()));
+        var saved = record(f);
+        assertEquals(WorkflowExecutionState.FAILED, saved.state());
+        assertEquals("workflow_end_outbound_edge", saved.reasonCode().orElseThrow());
+        assertEquals(saved.executionRevision(), failed.revision().orElseThrow());
+        assertEquals("workflow_end_outbound_edge", failed.failure().reasonCode());
+        assertEquals(0, nodes.get());
+
+        var query = new WorkflowQuery(f.identity(), execution);
+        var read = portal().query(query).orElseThrow();
+        assertEquals(WorkflowExecutionState.FAILED, read.state());
+        assertEquals(saved.executionRevision(), read.revision());
+        assertEquals(failed, portal().dispatchRegistered(f.registered(), f.prepared(), f.request()));
+        assertEquals(read, portal().query(query).orElseThrow());
+        assertEquals(saved, record(f));
+        assertEquals(0, nodes.get());
+
+        try (var connection = DriverManager.getConnection(
+                DATABASE.getJdbcUrl(), DATABASE.getUsername(), DATABASE.getPassword());
+             var statement = connection.prepareStatement("""
+                     SELECT count(*) FROM public.agent_runtime_execution_mutations
+                     WHERE tenant_id = ? AND execution_id = ? AND output_state = 'FAILED'
+                     """)) {
+            statement.setString(1, execution.tenantId().value());
+            statement.setString(2, execution.executionId());
+            try (var rows = statement.executeQuery()) {
+                assertTrue(rows.next());
+                assertEquals(1L, rows.getLong(1));
+            }
+        }
+    }
+
     @Test void currentAuthenticationRevocationAfterRegistrationPreventsExecutionCreation() {
         var f = fixture("revoked", false); identities.revoke(f.authentication());
         assertThrows(IllegalArgumentException.class, () -> portal().dispatchRegistered(f.registered(), f.prepared(), f.request()));

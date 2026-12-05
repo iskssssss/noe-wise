@@ -87,6 +87,29 @@ class WorkflowDefinitionContractTest {
     }
 
     @Test
+    void permitsInboundEdgesAndNaturalTerminationButRejectsAnyEdgeLeavingAnEndNode() {
+        var nodes = List.of(
+                Map.of("id", "start", "type", "start"),
+                Map.of("id", "finish", "type", "end"),
+                Map.of("id", "review", "type", "output", "message", "进入人工复核"));
+        var toEnd = Map.of("from", "start", "to", "finish");
+        var toNaturalEnd = Map.of("from", "start", "to", "review",
+                "condition", "${state.requires_review} == true");
+        WorkflowDefinitionContract.validate(Map.of("entry", "start", "nodes", nodes,
+                "edges", List.of(toEnd, toNaturalEnd)));
+
+        for (var outbound : List.of(
+                Map.of("from", "finish", "to", "review"),
+                Map.of("from", "finish", "to", "review", "condition", "${state.requires_review} == true"))) {
+            var definition = Map.<String, Object>of("entry", "start", "nodes", nodes,
+                    "edges", List.of(toEnd, toNaturalEnd, outbound));
+            var rejected = assertThrows(WorkflowDefinitionContract.EndOutboundEdgeRejected.class,
+                    () -> WorkflowDefinitionContract.validate(definition));
+            assertEquals(2, rejected.edgeIndex());
+        }
+    }
+
+    @Test
     void permitsOneDefaultPerSourceAndIdentifiesTheSecondDefaultAcrossConditionRepresentations() {
         var nodes = List.of(Map.of("id", "start", "type", "start"),
                 Map.of("id", "branch", "type", "condition"), Map.of("id", "review", "type", "end"),
