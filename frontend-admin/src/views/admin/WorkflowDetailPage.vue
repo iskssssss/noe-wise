@@ -665,6 +665,9 @@
         title="安装使用已发布版本。完成资源绑定后，可将工作流添加到智能体；正在执行的任务不受影响。"
         type="info"
       />
+      <p v-if="installPublication" class="admin-field-help" role="status">
+        已加载发布修订 {{ installPublication.definitionVersion }}。
+      </p>
       <p v-if="existingInstallation" role="status" class="admin-field-help">
         当前已安装，修订
         {{
@@ -692,6 +695,12 @@
         >核对原安装</ElButton
       >
       <p v-else-if="installUncertain">当前账号没有工作流读取权限，请联系管理员恢复权限后核对。</p>
+      <ElButton
+        v-if="installVersionConflict && !installUncertain"
+        :loading="busy"
+        @click="openInstall"
+        >重新加载发布版本</ElButton
+      >
       <WorkflowInstallationFields
         v-model:slots="installSlots"
         v-model:config="installConfig"
@@ -699,10 +708,10 @@
         :fields="installConfigFields"
         :deployments="deployments"
         :candidates="candidateVersions"
-        :disabled="busy || !!installUncertain"
+        :disabled="busy || !!installUncertain || installVersionConflict"
       />
       <ElButton
-        v-if="installSlots.length && !installUncertain"
+        v-if="installSlots.length && !installUncertain && !installVersionConflict"
         :disabled="busy"
         @click="refreshInstallDependencies"
         >刷新依赖选项</ElButton
@@ -713,7 +722,12 @@
           v-permission="['foundation.workflows.create']"
           type="primary"
           :loading="busy"
-          :disabled="!!installUncertain || installStorageError"
+          :disabled="
+            !installPublication ||
+            !!installUncertain ||
+            installStorageError ||
+            installVersionConflict
+          "
           @click="install"
           >{{ existingInstallation ? '更新共享安装' : '安装' }}</ElButton
         ></template
@@ -2571,6 +2585,9 @@ const installOpen = ref(false),
   installConfig = ref<Record<string, string | number | boolean | undefined>>({}),
   installReceipt = ref<{ instanceId: string; installationRevision: string }>(),
   existingInstallation = ref<BuilderWorkflowInstance>(),
+  installPublication =
+    ref<Pick<WorkflowPublicationDetail, 'definitionVersionId' | 'definitionVersion'>>(),
+  installVersionConflict = ref(false),
   installUncertain = ref(''),
   installStorageError = ref(false),
   knowledgeRevisions = ref<Record<string, number>>({})
@@ -2586,6 +2603,9 @@ watch(
     installUncertain.value = ''
     installStorageError.value = false
     installReceipt.value = undefined
+    installPublication.value = undefined
+    installVersionConflict.value = false
+    installOpen.value = false
     const id = typeof value === 'string' ? value : ''
     if (!id) return
     if (!owner) {
@@ -2723,44 +2743,101 @@ async function openInstall() {
     installOpen.value = true
     return
   }
+  const owner = installOwner.value,
+    session = getSessionId(),
+    id = workflowId.value,
+    tenant = auth.user?.tenant_id
+  const ownsDrawer = () =>
+    !installDisposed &&
+    owner === installOwner.value &&
+    session === getSessionId() &&
+    route.params.workflowId === id
   await run(async () => {
-    const current = (await api.workflowDrafts.history(workflowId.value)).find((v) => v.current)
-    if (!current) throw Error('请先发布工作流')
-    const publication = await api.workflowDrafts.publicationDetail(
-      workflowId.value,
-      current.definitionVersionId
+    if (
+      installOpen.value &&
+      installVersionConflict.value &&
+      installationSnapshot() !== installBaseline.value &&
+      !(await confirm({
+        title: '重新加载发布版本',
+        content: '重新加载会放弃未提交的安装配置，并按新的发布版本重新读取安装表单。',
+        confirmText: '放弃并重新加载'
+      }))
     )
-    existingInstallation.value = (await api.workflowDrafts.instances()).items.find(
-      (item) =>
-        item.workflowId === workflowId.value &&
-        item.instanceId === `${workflowId.value}_${auth.user?.tenant_id}`
-    )
-    const raw = publication.definition.meta as
-      { capability_requirements?: InstallSlot[]; config_schema?: WorkflowConfigField[] } | undefined
-    installSlots.value = (raw?.capability_requirements ?? []).map((s) => ({
-      ...s,
-      label: s.label ?? s.slot
-    }))
-    installConfigFields.value = workflowConfigFields(JSON.stringify(raw?.config_schema ?? []))
-    installConfig.value = Object.fromEntries(
-      installConfigFields.value.map((field) => {
-        const saved = existingInstallation.value?.config[field.key]
-        return [
-          field.key,
-          typeof saved === 'string' || typeof saved === 'number' || typeof saved === 'boolean'
-            ? saved
-            : field.default
-        ]
-      })
-    )
-    acceptInstallDependencies(await readInstallDependencies(installSlots.value))
-    customPrompt.value = existingInstallation.value?.customPrompt ?? ''
-    installBaseline.value = installationSnapshot()
-    installOpen.value = true
+      return
+    if (!ownsDrawer()) return
+    try {
+      const current = (await api.workflowDrafts.history(id)).find((v) => v.current)
+      if (!current) throw Error('请先发布工作流')
+      const publication = await api.workflowDrafts.publicationDetail(
+        id,
+        current.definitionVersionId
+      )
+      if (
+        publication.workflowId !== id ||
+        publication.definitionVersionId !== current.definitionVersionId
+      )
+        throw Error('发布版本读取结果不匹配，请重新读取')
+      const existing = (await api.workflowDrafts.instances()).items.find(
+        (item) => item.workflowId === id && item.instanceId === `${id}_${tenant}`
+      )
+      const raw = publication.definition.meta as
+        | { capability_requirements?: InstallSlot[]; config_schema?: WorkflowConfigField[] }
+        | undefined
+      const slots = (raw?.capability_requirements ?? []).map((s) => ({
+        ...s,
+        label: s.label ?? s.slot
+      }))
+      const dependencies = await readInstallDependencies(slots)
+      if (!ownsDrawer()) return
+      const fields = workflowConfigFields(JSON.stringify(raw?.config_schema ?? []))
+      existingInstallation.value = existing
+      installSlots.value = slots
+      installConfigFields.value = fields
+      installConfig.value = Object.fromEntries(
+        fields.map((field) => {
+          const saved = existing?.config[field.key]
+          return [
+            field.key,
+            typeof saved === 'string' || typeof saved === 'number' || typeof saved === 'boolean'
+              ? saved
+              : field.default
+          ]
+        })
+      )
+      acceptInstallDependencies(dependencies)
+      customPrompt.value = existing?.customPrompt ?? ''
+      installPublication.value = {
+        definitionVersionId: publication.definitionVersionId,
+        definitionVersion: publication.definitionVersion
+      }
+      installVersionConflict.value = false
+      installBaseline.value = installationSnapshot()
+      installOpen.value = true
+    } catch (caught) {
+      if (ownsDrawer()) throw caught
+      if (caught instanceof HttpClientError) caught.claimFeedback()
+    }
   })
 }
 async function install() {
-  if (installUncertain.value || installStorageError.value) return
+  const publication = installPublication.value
+  if (
+    !publication ||
+    installUncertain.value ||
+    installStorageError.value ||
+    installVersionConflict.value
+  )
+    return
+  const owner = installOwner.value,
+    session = getSessionId(),
+    id = workflowId.value
+  const ownsDrawer = () =>
+    !installDisposed &&
+    owner === installOwner.value &&
+    session === getSessionId() &&
+    route.params.workflowId === id &&
+    installOpen.value &&
+    installPublication.value === publication
   await run(async () => {
     const capabilities = installSlots.value
       .filter((s) => s.required !== false || s.versionId)
@@ -2793,6 +2870,7 @@ async function install() {
     const config = workflowInstallationConfig(installConfigFields.value, installConfig.value, {
       fromForm: true
     })
+    const prompt = customPrompt.value
     if (
       existingInstallation.value &&
       !(await confirm({
@@ -2803,10 +2881,8 @@ async function install() {
       }))
     )
       return
+    if (!ownsDrawer()) return
     const attempt = crypto.randomUUID()
-    const owner = installOwner.value,
-      session = getSessionId(),
-      id = workflowId.value
     if (!owner || !session || !id) {
       installStorageError.value = true
       return
@@ -2822,24 +2898,21 @@ async function install() {
       const result = await api.workflowDrafts.installWithReceipt(
         attempt,
         id,
+        publication.definitionVersionId,
         { capabilities, workflows: [], agents: [] },
         config,
-        customPrompt.value
+        prompt
       )
       acceptInstallation(result, owner, session, id, attempt)
     } catch (caught) {
-      if (
-        installDisposed ||
-        owner !== installOwner.value ||
-        session !== getSessionId() ||
-        route.params.workflowId !== id
-      ) {
+      if (!ownsDrawer()) {
         if (caught instanceof HttpClientError) caught.claimFeedback()
         return
       }
       if (
         caught instanceof HttpClientError &&
-        caught.code === 'WORKFLOW_INSTALL_REJECTED' &&
+        (caught.code === 'WORKFLOW_INSTALL_REJECTED' ||
+          caught.code === 'WORKFLOW_PUBLICATION_CHANGED') &&
         installUncertain.value === attempt
       ) {
         try {
@@ -2847,6 +2920,12 @@ async function install() {
           installUncertain.value = ''
         } catch {
           installStorageError.value = true
+        }
+        if (caught.code === 'WORKFLOW_PUBLICATION_CHANGED') {
+          installVersionConflict.value = true
+          caught.claimFeedback()
+          message.warning('工作流已有新的发布版本，请重新加载发布版本后再提交安装。')
+          return
         }
       }
       throw caught

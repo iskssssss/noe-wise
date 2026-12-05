@@ -88,14 +88,14 @@ const definition = {
   meta: { name: 'flow', version: '1.0.0' }
 }
 let wrapper: ReturnType<typeof mount>
-function published(meta: Record<string, unknown>) {
+function published(meta: Record<string, unknown>, id = '44', version = 1) {
   mocks.history.mockResolvedValue([
-    { definitionVersionId: 44, definitionVersion: 1, current: true }
+    { definitionVersionId: id, definitionVersion: version, current: true }
   ])
   mocks.publicationDetail.mockResolvedValue({
     workflowId: 'flow',
-    definitionVersionId: 44,
-    definitionVersion: 1,
+    definitionVersionId: id,
+    definitionVersion: version,
     current: true,
     definition: { ...definition, meta }
   })
@@ -205,6 +205,7 @@ describe('工作流安装只读取声明的依赖', () => {
     expect(mocks.install).toHaveBeenCalledOnce()
     expect(mocks.install).toHaveBeenCalledWith(
       'flow',
+      '44',
       { capabilities: [], workflows: [], agents: [] },
       { label: '', enabled: false },
       '保留的安装提示'
@@ -274,6 +275,7 @@ describe('工作流安装只读取声明的依赖', () => {
     await flushPromises()
     expect(mocks.install).toHaveBeenCalledWith(
       'flow',
+      '44',
       expect.objectContaining({
         capabilities: [expect.objectContaining({ tool_deployment_id: 'only' })]
       }),
@@ -344,6 +346,7 @@ describe('工作流安装只读取声明的依赖', () => {
     await flushPromises()
     expect(mocks.install).toHaveBeenCalledWith(
       'flow',
+      '44',
       expect.objectContaining({
         capabilities: [expect.objectContaining({ tool_deployment_id: 'only' })]
       }),
@@ -403,7 +406,7 @@ describe('工作流安装只读取声明的依赖', () => {
       .at(-1)!
       .trigger('click')
     await flushPromises()
-    expect(mocks.install.mock.calls[0]![1]).toEqual({
+    expect(mocks.install.mock.calls[0]![2]).toEqual({
       capabilities: [
         {
           slot: 'required',
@@ -508,6 +511,7 @@ describe('工作流安装只读取声明的依赖', () => {
       await flushPromises()
       expect(mocks.install).toHaveBeenCalledExactlyOnceWith(
         'flow',
+        '44',
         { capabilities: [], workflows: [], agents: [] },
         { cleared: '', untouched: '保留默认内容' },
         ''
@@ -578,6 +582,83 @@ describe('工作流安装只读取声明的依赖', () => {
     expect(mocks.install).toHaveBeenCalledTimes(1)
   })
 
+  it('发布冲突保留表单，仅在显式重新加载后允许提交新版本', async () => {
+    const first = '9007199254740993'
+    const second = '9007199254740997'
+    published({ config_schema: [{ key: 'note', type: 'string', label: '第一版说明' }] }, first)
+    mocks.install.mockRejectedValueOnce(
+      new HttpClientError({
+        status: 409,
+        code: 'WORKFLOW_PUBLICATION_CHANGED',
+        userMessage: '工作流已有新的发布版本'
+      })
+    )
+    await openInstall()
+    expect(document.body.textContent).toContain('已加载发布修订 1')
+    const button = (name: string) =>
+      wrapper
+        .findAllComponents(ElButton)
+        .filter((item) => item.text() === name)
+        .at(-1)!
+    const input = wrapper
+      .findAllComponents(ElFormItem)
+      .find((field) => field.props('label') === '第一版说明（可选）')!
+      .findComponent(ElInput)
+    await input.find('input').setValue('原表单未提交内容')
+    const install = button('安装')
+    published(
+      { config_schema: [{ key: 'new_note', type: 'string', label: '第二版说明' }] },
+      second,
+      2
+    )
+    await install.trigger('click')
+    await flushPromises()
+    expect(mocks.install).toHaveBeenCalledExactlyOnceWith(
+      'flow',
+      first,
+      { capabilities: [], workflows: [], agents: [] },
+      { note: '原表单未提交内容' },
+      ''
+    )
+    expect(input.props('modelValue')).toBe('原表单未提交内容')
+    expect(install.props('disabled')).toBe(true)
+    expect(mocks.history).toHaveBeenCalledTimes(1)
+    expect(mocks.installReceipt).not.toHaveBeenCalled()
+    expect(sessionStorage.length).toBe(0)
+    expect(document.body.textContent).toContain('请重新加载发布版本后再提交安装')
+
+    const confirmation = vi.spyOn(ElMessageBox, 'confirm').mockRejectedValueOnce('cancel')
+    const reload = button('重新加载发布版本')
+    await reload.trigger('click')
+    await flushPromises()
+    expect(mocks.history).toHaveBeenCalledTimes(1)
+    expect(input.props('modelValue')).toBe('原表单未提交内容')
+    expect(install.props('disabled')).toBe(true)
+
+    confirmation.mockResolvedValue('confirm' as Awaited<ReturnType<typeof ElMessageBox.confirm>>)
+    await reload.trigger('click')
+    await flushPromises()
+    expect(mocks.publicationDetail).toHaveBeenLastCalledWith('flow', second)
+    expect(mocks.install).toHaveBeenCalledTimes(1)
+    expect(install.props('disabled')).toBe(false)
+    expect(document.body.textContent).toContain('已加载发布修订 2')
+    const nextInput = wrapper
+      .findAllComponents(ElFormItem)
+      .find((field) => field.props('label') === '第二版说明（可选）')!
+      .findComponent(ElInput)
+    await nextInput.find('input').setValue('核对后的新配置')
+    await install.trigger('click')
+    await flushPromises()
+    expect(mocks.install).toHaveBeenCalledTimes(2)
+    expect(mocks.install).toHaveBeenLastCalledWith(
+      'flow',
+      second,
+      { capabilities: [], workflows: [], agents: [] },
+      { new_note: '核对后的新配置' },
+      ''
+    )
+  })
+
   it('重新进入时自动核对原安装回执，不重复安装', async () => {
     published({})
     mocks.install.mockRejectedValueOnce(new HttpClientError({ status: 0, userMessage: '连接中断' }))
@@ -621,7 +702,7 @@ describe('工作流安装只读取声明的依赖', () => {
       )
       .mockResolvedValueOnce({ instanceId: 'instance-1', installationRevision: '2' })
     await openInstall()
-    expect(mocks.publicationDetail).toHaveBeenCalledExactlyOnceWith('flow', 44)
+    expect(mocks.publicationDetail).toHaveBeenCalledExactlyOnceWith('flow', '44')
     expect(mocks.definitions).not.toHaveBeenCalled()
     expect(mocks.versions).not.toHaveBeenCalled()
     expect(mocks.deployments).not.toHaveBeenCalled()
@@ -644,6 +725,7 @@ describe('工作流安装只读取声明的依赖', () => {
     expect(mocks.install).toHaveBeenCalledTimes(2)
     expect(mocks.install).toHaveBeenLastCalledWith(
       'flow',
+      '44',
       { capabilities: [], workflows: [], agents: [] },
       { note: '保留安装草稿' },
       ''
@@ -792,6 +874,7 @@ describe('工作流安装只读取声明的依赖', () => {
     await flushPromises()
     expect(mocks.install).toHaveBeenCalledWith(
       'flow',
+      '44',
       expect.objectContaining({
         capabilities: expect.arrayContaining([
           expect.objectContaining({
@@ -862,6 +945,7 @@ describe('工作流安装只读取声明的依赖', () => {
     await flushPromises()
     expect(mocks.install).toHaveBeenCalledWith(
       'flow',
+      '44',
       {
         capabilities: [
           {

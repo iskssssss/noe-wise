@@ -1,11 +1,13 @@
 package com.skillforge.institution.workflow;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
+import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
 import com.fasterxml.jackson.databind.annotation.JsonSerialize;
 import com.fasterxml.jackson.databind.ser.std.ToStringSerializer;
 import com.skillforge.core.capability.CapabilityCatalogDatabaseContext;
 import com.skillforge.core.foundation.access.FoundationAccess;
 import com.skillforge.core.shared.exception.ApiException;
+import com.skillforge.core.shared.web.DecimalStringIdDeserializer;
 import com.skillforge.core.workflow.WorkflowBuilderInstallationService;
 import com.skillforge.core.workflow.dto.request.WorkflowInstallByWorkflowIdRequest;
 import com.skillforge.institution.service.WorkflowManagementService;
@@ -34,14 +36,16 @@ public class WorkflowInstallReceiptService {
     @Transactional(rollbackFor = Exception.class)
     public Receipt install(long tenant, Command command) {
         if (command == null || command.requestId() == null || command.workflowId() == null
-                || command.workflowId().isBlank() || command.payload() == null)
+                || command.workflowId().isBlank() || command.expectedDefinitionVersionId() == null
+                || command.payload() == null)
             throw new ApiException(HttpStatus.UNPROCESSABLE_ENTITY, "工作流安装请求无效");
         access.require("foundation.workflows.create");
         String actor = member(tenant);
         management.require(tenant, command.workflowId(), "manage");
         context.bindTenant(tenant);
         var payload = command.payload();
-        var result = installations.installOrUpgrade(tenant, command.workflowId(),
+        var result = installations.installReviewedPublication(tenant, command.workflowId(),
+                command.expectedDefinitionVersionId(),
                 payload.config() == null ? Map.of() : payload.config(), payload.customPrompt(), payload.bindings());
         if (receipts.insert(tenant, command.requestId().toString(), actor, command.workflowId(),
                 result.instanceId(), result.installationRevision()) != 1)
@@ -66,6 +70,8 @@ public class WorkflowInstallReceiptService {
         return subject.memberId();
     }
     public record Command(@JsonProperty("request_id") UUID requestId, @JsonProperty("workflow_id") String workflowId,
+            @JsonProperty("expected_definition_version_id")
+            @JsonDeserialize(using = DecimalStringIdDeserializer.class) Long expectedDefinitionVersionId,
             WorkflowInstallByWorkflowIdRequest payload) { }
     public record Receipt(@JsonProperty("request_id") UUID requestId, @JsonProperty("workflow_id") String workflowId,
             @JsonProperty("instance_id") String instanceId,

@@ -4,6 +4,7 @@ import com.skillforge.core.foundation.access.RequirePermission;
 import com.skillforge.core.shared.exception.ApiException;
 import com.skillforge.core.shared.web.ApiResponse;
 import com.skillforge.core.shared.web.ApiResponses;
+import com.skillforge.core.workflow.WorkflowBuilderInstallationService;
 import com.skillforge.institution.common.TenantIds;
 import java.util.UUID;
 import org.springframework.http.ResponseEntity;
@@ -19,7 +20,8 @@ public class WorkflowInstallReceiptController {
     public ApiResponse<WorkflowInstallReceiptService.Receipt> install(@RequestBody WorkflowInstallReceiptService.Command command) {
         try { return ApiResponses.wrap(service.install(Long.parseLong(TenantIds.requireTenantId()), command)); }
         catch (ApiException failure) {
-            if (!failure.getStatus().is4xxClientError() || failure.getStatus().value() == 408) throw failure;
+            if (!failure.getStatus().is4xxClientError() || failure.getStatus().value() == 408
+                    || WorkflowBuilderInstallationService.PUBLICATION_CHANGED.equals(failure.getCode())) throw failure;
             throw new ApiException(failure.getStatus(), "WORKFLOW_INSTALL_REJECTED", String.valueOf(failure.getDetail()), false);
         }
     }

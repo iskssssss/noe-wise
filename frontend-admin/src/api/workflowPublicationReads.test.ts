@@ -40,6 +40,28 @@ it('工作流创建回执以服务端身份解析并支持空查询结果', asyn
 })
 
 describe('工作流发布摘要与按版本详情读取', () => {
+  it('安装按抽屉已读取的版本提交且关闭自动重发，历史回执仍按原请求查询', async () => {
+    const get = vi.fn().mockResolvedValue(undefined)
+    const post = vi.fn()
+    const api = createWorkflowDraftApi({ get, post, put: vi.fn() })
+    const bindings = { capabilities: [], workflows: [], agents: [] }
+    await api.installWithReceipt('request-1', 'flow/1', '9007199254740993', bindings, {}, '')
+    expect(post).toHaveBeenCalledExactlyOnceWith(
+      '/builder/workflows/install-with-receipt',
+      {
+        request_id: 'request-1',
+        workflow_id: 'flow/1',
+        expected_definition_version_id: '9007199254740993',
+        payload: { config: {}, custom_prompt: '', bindings }
+      },
+      { retryOnUnauthorized: false }
+    )
+    expect(await api.installReceipt('flow/1', 'request+1')).toBeUndefined()
+    expect(get).toHaveBeenCalledExactlyOnceWith(
+      '/builder/workflows/install-with-receipt/result?workflow_id=flow%2F1&request_id=request%2B1'
+    )
+  })
+
   it('组合命令不自动重发，原回执以精确身份读取', async () => {
     const get = vi.fn().mockResolvedValue(undefined)
     const post = vi.fn().mockResolvedValue({ status: 'PROCESSING' })
@@ -106,7 +128,8 @@ describe('工作流发布摘要与按版本详情读取', () => {
     const history = await api.history('flow/中文')
     expect(get).toHaveBeenNthCalledWith(
       1,
-      '/builder/workflows/history?workflowId=flow%2F%E4%B8%AD%E6%96%87'
+      '/builder/workflows/history?workflowId=flow%2F%E4%B8%AD%E6%96%87',
+      undefined
     )
     expect(history).toEqual([
       {

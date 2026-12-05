@@ -20,6 +20,8 @@ import org.springframework.transaction.annotation.Transactional;
 /** 每次显式安装/升级原子创建完整修订；旧执行继续读取原修订。 */
 @Service
 public class WorkflowBuilderInstallationService {
+    public static final String PUBLICATION_CHANGED = "WORKFLOW_PUBLICATION_CHANGED";
+
     private final WorkflowInstanceMapper instances;
     private final WorkflowInstallationDefinitionService definitions;
     private final WorkflowInstallationMapper installations;
@@ -38,6 +40,19 @@ public class WorkflowBuilderInstallationService {
     public WorkflowInstallResponse installOrUpgrade(long tenant, String workflowId,
             Map<String, Object> config, String customPrompt, WorkflowInstallationBindings bindings) {
         return install(tenant,workflowId,config,customPrompt,bindings,true);
+    }
+
+    /** 安装表单确认的发布版本必须仍是当前版本。 */
+    @Transactional(rollbackFor = Exception.class)
+    public WorkflowInstallResponse installReviewedPublication(long tenant, String workflowId, long expectedDefinition,
+            Map<String, Object> config, String customPrompt, WorkflowInstallationBindings bindings) {
+        installations.lock(tenant, workflowId);
+        long definition = definitions.lockPublishedDefinitionVersion(tenant, workflowId);
+        if (definition != expectedDefinition) {
+            throw new ApiException(HttpStatus.CONFLICT, PUBLICATION_CHANGED,
+                    "工作流发布版本已变化，请重新加载安装配置", false);
+        }
+        return writeRevision(tenant, workflowId, definition, config, customPrompt, bindings, true);
     }
 
     /** 后台隔离测试使用调用方已核验的精确版本；绝不隐式追随当前发布头。 */
@@ -90,6 +105,11 @@ public class WorkflowBuilderInstallationService {
             WorkflowInstallationBindings bindings,boolean followCurrent) {
         installations.lock(tenant, workflowId);
         long definition = definitions.requirePublishedDefinitionVersion(tenant, workflowId);
+        return writeRevision(tenant, workflowId, definition, config, customPrompt, bindings, followCurrent);
+    }
+
+    private WorkflowInstallResponse writeRevision(long tenant, String workflowId, long definition,
+            Map<String, Object> config, String customPrompt, WorkflowInstallationBindings bindings, boolean followCurrent) {
         String businessId = workflowId + "_" + tenant;
         var instance = instances.selectOne(new LambdaQueryWrapper<WorkflowInstanceDO>()
                 .eq(WorkflowInstanceDO::getInstanceId, businessId).eq(WorkflowInstanceDO::getTenantId, tenant));

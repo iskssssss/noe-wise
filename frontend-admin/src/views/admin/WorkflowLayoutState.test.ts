@@ -2005,11 +2005,13 @@ describe('工作流布局保存与恢复', () => {
   it('安装按声明匹配真实版本和部署，可选槽跳过且提交类型化参数并保留实例回执', async () => {
     mocks.get.mockResolvedValue({ ...value, activeDefinitionVersionId: 44 })
     mocks.history.mockResolvedValue([
-      { current: true, definitionVersionId: 44, definitionVersion: 1 }
+      { current: true, definitionVersionId: '44', definitionVersion: 1 }
     ])
     mocks.publicationDetail.mockResolvedValue({
+      workflowId: 'flow',
       current: true,
-      definitionVersionId: 44,
+      definitionVersionId: '44',
+      definitionVersion: 1,
       definition: {
         ...value.definition,
         meta: {
@@ -2113,6 +2115,7 @@ describe('工作流布局保存与恢复', () => {
     await flushPromises()
     expect(mocks.install).toHaveBeenCalledWith(
       'flow',
+      '44',
       {
         capabilities: [
           {

@@ -545,6 +545,7 @@ export function createWorkflowDraftApi({ get, post, put }: WorkflowDraftHttp) {
     installWithReceipt: (
       requestId: string,
       workflowId: string,
+      expectedDefinitionVersionId: string,
       bindings: WorkflowInstallationBindings,
       config: Record<string, unknown>,
       customPrompt: string
@@ -554,6 +555,7 @@ export function createWorkflowDraftApi({ get, post, put }: WorkflowDraftHttp) {
         {
           request_id: requestId,
           workflow_id: workflowId,
+          expected_definition_version_id: expectedDefinitionVersionId,
           payload: {
             config,
             custom_prompt: customPrompt,
