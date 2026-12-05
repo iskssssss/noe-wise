@@ -71,7 +71,8 @@ const loading = ref(false),
   error = ref(''),
   readError = ref('')
 const userInput = ref(''),
-  parameters = reactive<Record<string, unknown>>({}),
+  parameterDefaults = ref<Record<string, unknown>>({}),
+  parameterOverrides = reactive<Record<string, unknown>>({}),
   parameterJson = ref('{}'),
   jsonMode = ref(false)
 const userInputEdited = ref(false)
@@ -111,10 +112,13 @@ interface FormSnapshot {
   selections: Record<string, string>
   budget?: WorkflowTestBudget
 }
+interface FormBaseline extends FormSnapshot {
+  parameterOverrides?: Record<string, unknown>
+}
 const formDrafts = new Map<string, string>()
-const formBaselines = new Map<string, FormSnapshot>()
+const formBaselines = new Map<string, FormBaseline>()
 const dirtyCachedForms = new Set<string>()
-let submittedForm: { requestId: string; key: string; snapshot: FormSnapshot } | undefined
+let submittedForm: { requestId: string; key: string; snapshot: FormBaseline } | undefined
 let currentForm = ''
 let optionsKey = ''
 const POLL_MS = 3000
@@ -306,6 +310,23 @@ const inputFields = computed<InputField[] | undefined>(() => {
 const useJson = computed(
   () => jsonMode.value || (options.value ? inputFields.value === undefined : formRequiresJson.value)
 )
+function inputDefaults(schema: WorkflowTestOptions['inputSchema']) {
+  return Object.fromEntries(
+    Object.entries(schema.properties ?? {}).flatMap(([key, field]) =>
+      key !== 'user_input' && field && typeof field === 'object' && 'default' in field
+        ? [[key, field.default]]
+        : []
+    )
+  )
+}
+function resolveParameters(overrides: Record<string, unknown>) {
+  return Object.fromEntries(
+    Object.entries({ ...parameterDefaults.value, ...overrides }).filter(
+      ([, value]) => value !== undefined
+    )
+  )
+}
+const parameters = computed(() => resolveParameters(parameterOverrides))
 const pending = computed(() =>
   (history.value?.pending_interactions ?? []).filter(
     (item): item is RuntimePendingInteraction => item.interaction_type !== 'plan_review'
@@ -426,9 +447,9 @@ function formFingerprint(value: unknown): string {
       : entry
   )
 }
-function snapshotForm(): FormSnapshot {
-  let inputs: Record<string, unknown> | string = parameters
-  if (useJson.value) {
+function snapshotForm(values = parameters.value): FormSnapshot {
+  let inputs: Record<string, unknown> | string = values
+  if (useJson.value && parameterJsonEdited.value) {
     try {
       inputs = objectInput(parameterJson.value)
     } catch {
@@ -446,9 +467,18 @@ function snapshotForm(): FormSnapshot {
     })
   ) as FormSnapshot
 }
+function captureFormBaseline(): FormBaseline {
+  return {
+    ...snapshotForm(),
+    parameterOverrides:
+      useJson.value && parameterJsonEdited.value ? undefined : { ...parameterOverrides }
+  }
+}
 function currentFormDirty() {
   const baseline = formBaselines.get(currentForm)
   if (!baseline) return false
+  const { parameterOverrides: savedOverrides, ...saved } = baseline
+  if (savedOverrides) saved.parameters = resolveParameters(savedOverrides)
   const fingerprint = (snapshot: FormSnapshot) =>
     formFingerprint({
       ...snapshot,
@@ -462,7 +492,7 @@ function currentFormDirty() {
           )
         : snapshot.config
     })
-  return fingerprint(snapshotForm()) !== fingerprint(baseline)
+  return fingerprint(snapshotForm()) !== fingerprint(saved)
 }
 function formDirty() {
   return currentFormDirty() || [...dirtyCachedForms].some((key) => key !== currentForm)
@@ -478,8 +508,11 @@ function activateForm() {
       JSON.stringify({
         userInput: userInput.value,
         edited: userInputEdited.value,
-        parameters,
-        unsetParameters: Object.keys(parameters).filter((key) => parameters[key] === undefined),
+        parameterDefaults: parameterDefaults.value,
+        parameterOverrides,
+        unsetParameters: Object.keys(parameterOverrides).filter(
+          (key) => parameterOverrides[key] === undefined
+        ),
         parameterJson: parameterJson.value,
         parameterJsonEdited: parameterJsonEdited.value,
         config: configOverrides,
@@ -492,14 +525,15 @@ function activateForm() {
     )
   }
   currentForm = key
-  for (const map of [parameters, configOverrides, selections, invalidatedSlots])
+  for (const map of [parameterOverrides, configOverrides, selections, invalidatedSlots])
     Object.keys(map).forEach((key) => delete map[key])
   const value = formDrafts.get(key)
   const draft = value
     ? (JSON.parse(value) as {
         userInput: string
         edited: boolean
-        parameters: Record<string, unknown>
+        parameterDefaults: Record<string, unknown>
+        parameterOverrides: Record<string, unknown>
         unsetParameters: string[]
         parameterJson: string
         parameterJsonEdited: boolean
@@ -513,8 +547,9 @@ function activateForm() {
     : undefined
   userInput.value = draft?.userInput ?? ''
   userInputEdited.value = draft?.edited ?? false
-  Object.assign(parameters, draft?.parameters)
-  for (const key of draft?.unsetParameters ?? []) parameters[key] = undefined
+  parameterDefaults.value = draft?.parameterDefaults ?? {}
+  Object.assign(parameterOverrides, draft?.parameterOverrides)
+  for (const key of draft?.unsetParameters ?? []) parameterOverrides[key] = undefined
   Object.assign(configOverrides, draft?.config)
   Object.assign(selections, draft?.selections)
   Object.assign(invalidatedSlots, draft?.invalidatedSlots)
@@ -541,10 +576,8 @@ function selectValue(value: unknown) {
 function textValue(value: unknown) {
   return typeof value === 'string' || typeof value === 'number' ? value : ''
 }
-function formParameters() {
-  const result = Object.fromEntries(
-    Object.entries(parameters).filter(([, value]) => value !== undefined)
-  )
+function formParameters(preview = false) {
+  const result = { ...parameters.value }
   for (const field of inputFields.value ?? []) {
     const raw = result[field.key]
     if (field.choices || !['number', 'integer'].includes(field.type) || typeof raw !== 'string')
@@ -558,10 +591,10 @@ function formParameters() {
     try {
       const number = parseTestNumber(literal, field.label)
       if (field.type === 'integer' && !Number.isInteger(number))
-        return rejectInput(target, `${field.label}必须是整数`)
+        throw Error(`${field.label}必须是整数`)
       result[field.key] = number
     } catch (reason) {
-      return rejectInput(target, errorText(reason, '无法读取测试参数'))
+      if (!preview) return rejectInput(target, errorText(reason, '无法读取测试参数'))
     }
   }
   return result
@@ -599,10 +632,13 @@ function toggleJson(value: boolean) {
         )
           throw Error(`参数“${field?.label ?? key}”无法在表单中表示，请在 JSON 中调整后再切换`)
       }
-      // 保留当前字段中被 JSON 显式删除的键，选项重读时不再应用其默认值。
-      for (const key of Object.keys(parameters))
-        if (!Object.hasOwn(parsed, key)) parameters[key] = undefined
-      Object.assign(parameters, parsed)
+      if (parameterJsonEdited.value) {
+        // 将明确删除的字段也记为覆盖，选项刷新时不能补回其默认值。
+        for (const key of Object.keys(parameters.value))
+          if (!Object.hasOwn(parsed, key)) parameterOverrides[key] = undefined
+        Object.assign(parameterOverrides, parsed)
+        parameterJsonEdited.value = false
+      }
     } catch (reason) {
       rejectInput('json', errorText(reason, '无法读取测试参数'))
       return
@@ -664,6 +700,7 @@ async function readOptions() {
     if (!matchesSource(value.source, target))
       throw Error('测试选项与所选版本不一致，请重新读取测试选项')
     options.value = value
+    parameterDefaults.value = inputDefaults(value.inputSchema)
     formRequiresJson.value = inputFields.value === undefined
     optionsKey = sourceKey.value
     const baseline = formBaselines.get(currentForm)
@@ -677,31 +714,20 @@ async function readOptions() {
         delete configOverrides[key]
         if (baseline) delete baseline.config[key]
       }
-    for (const [key, raw] of Object.entries(value.inputSchema.properties ?? {})) {
-      if (key === 'user_input') {
-        if (
-          !userInputEdited.value &&
-          raw &&
-          typeof raw === 'object' &&
-          'default' in raw &&
-          typeof raw.default === 'string'
-        ) {
-          userInput.value = raw.default
-          if (baseline) baseline.userInput = raw.default
-        }
-      } else if (
-        raw &&
-        typeof raw === 'object' &&
-        'default' in raw &&
-        !Object.hasOwn(parameters, key)
-      ) {
-        parameters[key] = raw.default
-        if (baseline && typeof baseline.parameters !== 'string')
-          baseline.parameters[key] = JSON.parse(JSON.stringify(raw.default)) as unknown
-      }
+    const message = (value.inputSchema.properties as Record<string, unknown> | undefined)
+      ?.user_input
+    if (
+      !userInputEdited.value &&
+      message &&
+      typeof message === 'object' &&
+      'default' in message &&
+      typeof message.default === 'string'
+    ) {
+      userInput.value = message.default
+      if (baseline) baseline.userInput = message.default
     }
-    if (!parameterJsonEdited.value && parameterJson.value === '{}')
-      parameterJson.value = JSON.stringify(parameters, null, 2)
+    if (useJson.value && !parameterJsonEdited.value)
+      parameterJson.value = JSON.stringify(formParameters(true), null, 2)
     for (const slot of value.capabilitySlots) {
       const hadSelection = !!selections[slot.slot]
       if (
@@ -723,7 +749,7 @@ async function readOptions() {
       }
     }
     // 默认值和候选自动选择完成后才建立基线；重读只同步上面的自动变化。
-    if (!baseline) formBaselines.set(currentForm, snapshotForm())
+    if (!baseline) formBaselines.set(currentForm, captureFormBaseline())
   } catch (reason) {
     claim(reason)
     if (!disposed && version === epoch) {
@@ -945,7 +971,10 @@ function buildTestInput() {
   if (!options.value || !source.value || !budget.value) throw Error('测试选项尚未就绪')
   let parametersValue: Record<string, unknown> | undefined
   try {
-    parametersValue = useJson.value ? objectInput(parameterJson.value) : formParameters()
+    parametersValue =
+      useJson.value && parameterJsonEdited.value
+        ? objectInput(parameterJson.value)
+        : formParameters()
   } catch (reason) {
     return rejectInput('json', errorText(reason, '无法读取测试参数'))
   }
@@ -1083,6 +1112,7 @@ async function saveAndTest() {
     authCaptured = true
     if (!buildTestInput()) return
     const previousSourceKey = sourceKey.value,
+      editedForm = formFingerprint(snapshotForm(parameterOverrides)),
       form = formFingerprint(snapshotForm()),
       { source: _source, ...originalOptions } = options.value,
       originalOptionsFingerprint = formFingerprint(originalOptions)
@@ -1100,7 +1130,7 @@ async function saveAndTest() {
       error.value = '草稿保存尚未确认，测试未启动；请核对草稿状态。'
       return
     }
-    if (formFingerprint(snapshotForm()) !== form) {
+    if (formFingerprint(snapshotForm(parameterOverrides)) !== editedForm) {
       error.value = '测试输入已变化，请核对后再次启动测试。'
       return
     }
@@ -1168,7 +1198,11 @@ async function createAndTest() {
     const prepared = buildTestInput()
     if (!prepared) return
     const { input, expectedHash } = prepared
-    submittedForm = { requestId: input.requestId, key: currentForm, snapshot: snapshotForm() }
+    submittedForm = {
+      requestId: input.requestId,
+      key: currentForm,
+      snapshot: captureFormBaseline()
+    }
     try {
       persist({ requestId: input.requestId, initial: 'not_sent', closing: false })
     } catch {
@@ -1948,7 +1982,7 @@ onBeforeUnmount(() => {
                         : undefined
                     "
                     :model-value="selectValue(parameters[field.key])"
-                    @update:model-value="parameters[field.key] = $event"
+                    @update:model-value="parameterOverrides[field.key] = $event"
                     :aria-label="field.label"
                     clearable
                     :value-on-clear="() => undefined"
@@ -1975,13 +2009,13 @@ onBeforeUnmount(() => {
                         ? `${rangeId}-${index}`
                         : undefined
                     "
-                    @update:model-value="parameters[field.key] = $event"
+                    @update:model-value="parameterOverrides[field.key] = $event"
                   />
                   <ElInput
                     v-else
                     :model-value="textValue(parameters[field.key])"
                     :aria-label="field.label"
-                    @update:model-value="parameters[field.key] = $event"
+                    @update:model-value="parameterOverrides[field.key] = $event"
                   />
                   <p
                     v-if="

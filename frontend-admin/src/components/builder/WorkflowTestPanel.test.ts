@@ -1138,6 +1138,38 @@ describe('真实Workflow测试面板边界', () => {
     await expectCleanLeave()
   })
 
+  it('同一来源读取选项失败后重试保留已确认的业务默认值和显式覆盖', async () => {
+    const wrapper = render()
+    await flushPromises()
+    const input = (label: string) => dom().get<HTMLInputElement>(`input[aria-label="${label}"]`)
+    expect(input('处理数量').element.value).toBe('0')
+    await input('客户名称').setValue('选项重试客户')
+    await wrapper.setProps({ modelValue: false })
+    mocks.options.mockRejectedValueOnce(new Error('选项暂时无法读取'))
+    await wrapper.setProps({ modelValue: true })
+    await flushPromises()
+    expect(dom().text()).toContain('选项暂时无法读取')
+    expect(mocks.create).not.toHaveBeenCalled()
+
+    await button(wrapper, '重新读取测试选项').trigger('click')
+    await flushPromises()
+    expect(mocks.options.mock.calls.map(([, source]) => source)).toEqual([
+      { kind: 'draft', draftRevision: 7 },
+      { kind: 'draft', draftRevision: 7 },
+      { kind: 'draft', draftRevision: 7 }
+    ])
+    expect(input('处理数量').element.value).toBe('0')
+    expect(input('客户名称').element.value).toBe('选项重试客户')
+    await button(wrapper, '创建并测试').trigger('click')
+    await flushPromises()
+    expect(mocks.create).toHaveBeenCalledOnce()
+    expect(mocks.create.mock.calls[0]![0].parameters).toEqual({
+      customer: '选项重试客户',
+      count: 0,
+      urgent: false
+    })
+  })
+
   it('重新打开新草稿修订时更新继承值，保留与旧默认值相同的覆盖及显式空文本', async () => {
     mocks.options.mockImplementation(async (_workflow, source: WorkflowTestSource) => {
       const value = options(source)
@@ -1192,6 +1224,96 @@ describe('真实Workflow测试面板边界', () => {
       config: { threshold: 1000, override: 500, note: '', flag: false, cleared: true }
     })
     expect(mocks.create.mock.calls[0]![0].config).not.toHaveProperty('optional')
+  })
+
+  it('业务参数在重新打开新草稿修订时更新继承值并保留显式覆盖', async () => {
+    mocks.options.mockImplementation(async (_workflow, source: WorkflowTestSource) => {
+      const value = options(source)
+      const revised = source.kind === 'draft' && source.draftRevision === 8
+      value.inputSchema = {
+        type: 'object',
+        properties: {
+          threshold: { type: 'integer', title: '继承金额', default: revised ? 1000 : 500 },
+          override: { type: 'integer', title: '覆盖金额', default: revised ? 900 : 500 },
+          count: { type: 'integer', title: '数量', default: revised ? 3 : 2 },
+          flag: { type: 'boolean', title: '是否启用', default: true },
+          cleared: { type: 'integer', title: '清空数量', default: revised ? 40 : 20 },
+          optional: { type: 'string', title: '旧默认', ...(revised ? {} : { default: '旧值' }) }
+        }
+      }
+      return value
+    })
+    mocks.create.mockImplementation(async (input) =>
+      receipt({ source: options(input.source).source })
+    )
+    const wrapper = render()
+    await flushPromises()
+    const input = (label: string) => dom().get<HTMLInputElement>(`input[aria-label="${label}"]`)
+    expect(input('继承金额').element.value).toBe('500')
+    expect(input('旧默认').element.value).toBe('旧值')
+    await input('覆盖金额').setValue('600')
+    await input('覆盖金额').setValue('500')
+    await input('数量').setValue('0')
+    select(wrapper, '是否启用').vm.$emit('update:modelValue', false)
+    await input('清空数量').setValue('')
+    await wrapper.setProps({ modelValue: false })
+    await wrapper.setProps({ draftRevision: 8, modelValue: true })
+    await flushPromises()
+
+    expect(input('继承金额').element.value).toBe('1000')
+    expect(input('覆盖金额').element.value).toBe('500')
+    expect(input('数量').element.value).toBe('0')
+    expect(select(wrapper, '是否启用').props('modelValue')).toBe(false)
+    expect(input('清空数量').element.value).toBe('')
+    expect(input('旧默认').element.value).toBe('')
+    await dom().get('textarea[aria-label="测试消息"]').setValue('核对业务参数')
+    await button(wrapper, '创建并测试').trigger('click')
+    await flushPromises()
+    expect(mocks.create).toHaveBeenCalledOnce()
+    const [{ source, parameters }] = mocks.create.mock.calls[0]!
+    expect(source).toEqual({ kind: 'draft', draftRevision: 8 })
+    expect(parameters).toEqual({ threshold: 1000, override: 500, count: 0, flag: false })
+  })
+
+  it.each([
+    { mode: '未编辑时刷新预览', edited: false },
+    { mode: '已编辑时保留原文和缺省字段', edited: true }
+  ])('业务参数 JSON 在草稿修订更新后$mode', async ({ edited }) => {
+    mocks.options.mockImplementation(async (_workflow, source: WorkflowTestSource) => {
+      const value = options(source)
+      const revised = source.kind === 'draft' && source.draftRevision === 8
+      value.inputSchema = {
+        type: 'object',
+        properties: {
+          threshold: { type: 'integer', default: revised ? 1000 : 500 },
+          optional: { type: 'string', default: revised ? '新默认' : '旧默认' }
+        }
+      }
+      return value
+    })
+    mocks.create.mockImplementation(async (input) =>
+      receipt({ source: options(input.source).source })
+    )
+    const wrapper = render()
+    await flushPromises()
+    await button(wrapper, 'JSON 输入').trigger('click')
+    const json = () => dom().get<HTMLTextAreaElement>('textarea[aria-label="测试参数 JSON"]')
+    expect(JSON.parse(json().element.value)).toEqual({ threshold: 500, optional: '旧默认' })
+    const editedJson = '{ "threshold" : 0 }'
+    if (edited) await json().setValue(editedJson)
+    await wrapper.setProps({ draftRevision: 8 })
+    await flushPromises()
+
+    const expected = edited ? { threshold: 0 } : { threshold: 1000, optional: '新默认' }
+    if (edited) expect(json().element.value).toBe(editedJson)
+    expect(JSON.parse(json().element.value)).toEqual(expected)
+    await dom().get('textarea[aria-label="测试消息"]').setValue('核对业务参数 JSON')
+    await button(wrapper, '创建并测试').trigger('click')
+    await flushPromises()
+    expect(mocks.create).toHaveBeenCalledOnce()
+    const [{ source, parameters }] = mocks.create.mock.calls[0]!
+    expect(source).toEqual({ kind: 'draft', draftRevision: 8 })
+    expect(parameters).toEqual(expected)
   })
 
   it.each([false, true])(
@@ -1552,6 +1674,49 @@ describe('真实Workflow测试面板边界', () => {
     await flushPromises()
     expect(mocks.create).toHaveBeenCalledOnce()
     expect(mocks.create.mock.calls[0]![0].config).toEqual({ threshold: 1000 })
+  })
+  it('保存并测试遇到新业务默认值时展示新值并等待再次启动', async () => {
+    const saveDraft = vi.fn(async () => {
+      await wrapper.setProps({ draftRevision: 8, dirty: false })
+      return 8
+    })
+    mocks.options.mockImplementation(async (_workflow, source: WorkflowTestSource) => {
+      const value = options(source)
+      value.inputSchema = {
+        type: 'object',
+        properties: {
+          user_input: { type: 'string', default: '默认测试消息' },
+          threshold: {
+            type: 'integer',
+            title: '业务复核金额',
+            default: source.kind === 'draft' && source.draftRevision === 8 ? 1000 : 500
+          }
+        }
+      }
+      return value
+    })
+    mocks.create.mockImplementation(async (input) =>
+      receipt({ source: options(input.source).source })
+    )
+    const wrapper = render({ dirty: true, saveDraft, identityVersion: 1 })
+    await flushPromises()
+    const threshold = () => dom().get<HTMLInputElement>('input[aria-label="业务复核金额"]')
+    expect(threshold().element.value).toBe('500')
+    await button(wrapper, '保存并测试').trigger('click')
+    await flushPromises()
+    expect(saveDraft).toHaveBeenCalledOnce()
+    expect(mocks.create).not.toHaveBeenCalled()
+    expect(mocks.submit).not.toHaveBeenCalled()
+    expect(dom().text()).toContain('保存后的测试选项已变化')
+    expect(threshold().element.value).toBe('1000')
+
+    await button(wrapper, '创建并测试').trigger('click')
+    await flushPromises()
+    expect(mocks.create).toHaveBeenCalledOnce()
+    const [{ source, parameters }] = mocks.create.mock.calls[0]!
+    expect(source).toEqual({ kind: 'draft', draftRevision: 8 })
+    expect(parameters).toEqual({ threshold: 1000 })
+    expect(mocks.submit).toHaveBeenCalledOnce()
   })
   it('读取选项发现源草稿过时后引导读取最新草稿，不重复请求旧修订', async () => {
     mocks.options.mockRejectedValueOnce(
