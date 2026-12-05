@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
-import { ElInput, ElSelect, ElUpload, type UploadRawFile } from 'element-plus'
+import { ElInput, ElOption, ElSelect, ElUpload, type UploadRawFile } from 'element-plus'
 import ChatPage from './ChatPage.vue'
 vi.mock('../stores/auth', () => ({
   useAuthStore: () => ({
@@ -26,6 +26,9 @@ const mocks = vi.hoisted(() => ({
   query: {} as Record<string, string>,
   agentList: vi.fn(),
   teamList: vi.fn(),
+  endUsers: vi.fn(),
+  sessions: vi.fn(),
+  sessionDetail: vi.fn(),
   createSession: vi.fn(),
   sessionCreationResult: vi.fn(),
   submit: vi.fn(),
@@ -40,17 +43,12 @@ const mocks = vi.hoisted(() => ({
 vi.mock('../api', () => ({
   api: {
     chat: {
-      endUsers: async () => [{ id: '42', display_name: '目标回归用户' }],
-      sessions: async () => [{ session_id: 'historical-session', summary: '未选择目标的历史会话' }],
+      endUsers: mocks.endUsers,
+      sessions: mocks.sessions,
       createSessionWithReceipt: mocks.createSession,
       sessionCreationResult: mocks.sessionCreationResult,
       submit: mocks.submit,
-      sessionDetail: async (id: string) => ({
-        session: { session_id: id },
-        end_user_id: null,
-        target_agent_id: null,
-        closed: false
-      }),
+      sessionDetail: mocks.sessionDetail,
       history: mocks.history,
       observeSession: mocks.observe,
       uploadAttachment: mocks.uploadAttachment,
@@ -78,6 +76,16 @@ beforeEach(() => {
   mocks.query = {}
   mocks.agentList.mockResolvedValue([{ id: '101', name: '已发布智能体' }])
   mocks.teamList.mockResolvedValue([{ id: '202', name: '已发布团队', status: 'published' }])
+  mocks.endUsers.mockResolvedValue([{ id: '42', display_name: '目标回归用户' }])
+  mocks.sessions.mockResolvedValue([
+    { session_id: 'historical-session', summary: '未选择目标的历史会话' }
+  ])
+  mocks.sessionDetail.mockImplementation(async (id: string) => ({
+    session: { session_id: id },
+    end_user_id: null,
+    target_agent_id: null,
+    closed: false
+  }))
   sessionStorage.clear()
   mocks.createSession.mockImplementation(async (request_id: string) => ({
     request_id,
@@ -190,6 +198,140 @@ describe('后台 Chat 页面发送显式目标', () => {
       .findAllComponents(ElInput)
       .find((field) => field.props('placeholder') === '输入消息')!
     expect(input.props('modelValue')).toBe('未选择目标的草稿')
+  })
+})
+
+describe('按当前终端用户与对话对象筛选历史会话', () => {
+  const historyA = { session_id: 'history-A', summary: '用户甲的智能体会话' }
+  const historyB = { session_id: 'history-B', summary: '用户乙的智能体会话' }
+  const teamHistory = { session_id: 'history-team', summary: '用户甲的团队会话' }
+
+  beforeEach(() => {
+    mocks.endUsers.mockResolvedValue([
+      { id: '42', display_name: '终端用户甲' },
+      { id: '43', display_name: '终端用户乙' }
+    ])
+  })
+
+  function historySelect() {
+    return wrapper!
+      .findAllComponents(ElSelect)
+      .find((item) => item.props('placeholder') === '历史会话')!
+  }
+  function selectableHistory() {
+    const field = historySelect()
+    if (field.props('disabled')) return []
+    return field
+      .findAllComponents(ElOption)
+      .filter((option) => !option.props('disabled'))
+      .map((option) => option.props('value'))
+  }
+  function expectDirectoryOnly() {
+    expect(mocks.history).not.toHaveBeenCalled()
+    expect(mocks.sessionDetail).not.toHaveBeenCalled()
+    expect(mocks.observe).not.toHaveBeenCalled()
+    expect(mocks.createSession).not.toHaveBeenCalled()
+    expect(mocks.submit).not.toHaveBeenCalled()
+  }
+  async function useAgentWithUserA() {
+    await open()
+    await choose('终端用户', '终端用户甲')
+    await choose('选择智能体或团队', '已发布智能体')
+  }
+
+  it('全部会话范围内切换终端用户和对话对象不会重读目录', async () => {
+    mocks.sessions.mockResolvedValue([historyA, historyB, teamHistory])
+    await useAgentWithUserA()
+    const readCount = mocks.sessions.mock.calls.length
+    expect(readCount).toBe(1)
+    await choose('终端用户', '终端用户乙')
+    await choose('选择智能体或团队', '已发布团队')
+
+    expect(mocks.sessions).toHaveBeenCalledTimes(readCount)
+    expect(selectableHistory()).toEqual(['history-A', 'history-B', 'history-team'])
+    expectDirectoryOnly()
+  })
+
+  it('当前范围切换终端用户后精确读取，等待和失败时旧用户会话不可选', async () => {
+    let rejectRead!: (reason: Error) => void
+    const readB = new Promise<never>((_resolve, reject) => {
+      rejectRead = reject
+    })
+    mocks.sessions.mockImplementation(async ({ endUserId }: { endUserId?: string } = {}) => {
+      if (endUserId === '42') return [historyA]
+      if (endUserId === '43') return readB
+      return [historyA, historyB]
+    })
+    await useAgentWithUserA()
+    await choose('历史范围', '当前用户与对象')
+    expect(selectableHistory()).toEqual(['history-A'])
+    mocks.sessions.mockClear()
+
+    await choose('终端用户', '终端用户乙')
+    expect(mocks.sessions.mock.calls.map(([query]) => query)).toEqual([
+      { endUserId: '43', agentId: '101' }
+    ])
+    expect(selectableHistory()).toEqual([])
+
+    rejectRead(new Error('暂时无法读取用户乙会话'))
+    await flushPromises()
+    expect(document.body.textContent).toContain('暂时无法读取用户乙会话')
+    expect(selectableHistory()).toEqual([])
+    expect(mocks.sessions).toHaveBeenCalledTimes(1)
+
+    mocks.sessions.mockResolvedValue([historyB])
+    await wrapper!
+      .findAll('button')
+      .find((button) => button.text() === '刷新会话列表')!
+      .trigger('click')
+    await flushPromises()
+    expect(mocks.sessions.mock.calls.map(([query]) => query)).toEqual([
+      { endUserId: '43', agentId: '101' },
+      { endUserId: '43', agentId: '101' }
+    ])
+    expect(selectableHistory()).toEqual(['history-B'])
+    expectDirectoryOnly()
+  })
+
+  it('回到上次读成功的用户后刷新失败，仍显示属于该用户和对象的历史', async () => {
+    mocks.sessions.mockResolvedValue([historyA])
+    await useAgentWithUserA()
+    await choose('历史范围', '当前用户与对象')
+    expect(selectableHistory()).toEqual(['history-A'])
+
+    mocks.sessions.mockRejectedValue(new Error('暂时无法读取会话'))
+    mocks.sessions.mockClear()
+    await choose('终端用户', '终端用户乙')
+    expect(selectableHistory()).toEqual([])
+
+    await choose('终端用户', '终端用户甲')
+    expect(mocks.sessions.mock.calls.map(([query]) => query)).toEqual([
+      { endUserId: '43', agentId: '101' },
+      { endUserId: '42', agentId: '101' }
+    ])
+    expect(selectableHistory()).toEqual(['history-A'])
+    expectDirectoryOnly()
+  })
+
+  it('当前范围从智能体切到团队时只读取精确的团队会话目录', async () => {
+    mocks.sessions.mockImplementation(
+      async ({ agentId, teamId }: { agentId?: string; teamId?: string } = {}) => {
+        if (agentId === '101') return [historyA]
+        if (teamId === '202') return [teamHistory]
+        return [historyA, teamHistory]
+      }
+    )
+    await useAgentWithUserA()
+    await choose('历史范围', '当前用户与对象')
+    expect(selectableHistory()).toEqual(['history-A'])
+    mocks.sessions.mockClear()
+
+    await choose('选择智能体或团队', '已发布团队')
+    expect(mocks.sessions.mock.calls.map(([query]) => query)).toEqual([
+      { endUserId: '42', teamId: '202' }
+    ])
+    expect(selectableHistory()).toEqual(['history-team'])
+    expectDirectoryOnly()
   })
 })
 

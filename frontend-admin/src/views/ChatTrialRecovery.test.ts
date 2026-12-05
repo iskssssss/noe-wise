@@ -216,11 +216,10 @@ describe('智能体试用目录恢复与权限', () => {
     ).toBeDefined()
     resolveSessions([{ session_id: 'filtered' }])
     await flushPromises()
-    expect(mocks.sessions).toHaveBeenLastCalledWith({
-      endUserId: 'user-1',
-      agentId: 'agent-1',
-      teamId: undefined
-    })
+    expect(mocks.sessions).toHaveBeenLastCalledWith(
+      { endUserId: 'user-1', agentId: 'agent-1', teamId: undefined },
+      expect.any(AbortSignal)
+    )
     expect(select('选择智能体或团队').props('modelValue')).toBe('agent:agent-1')
   })
   it('用户目录读取未结束时不能新增，避免迟到目录覆盖创建结果', async () => {

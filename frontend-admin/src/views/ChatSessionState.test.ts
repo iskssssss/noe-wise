@@ -1216,11 +1216,10 @@ describe('历史会话绑定与关闭', () => {
     scope.vm.$emit('update:modelValue', 'selected')
     scope.vm.$emit('change', 'selected')
     await flushPromises()
-    expect(mocks.sessions).toHaveBeenLastCalledWith({
-      endUserId: '43',
-      teamId: 'team-B',
-      agentId: undefined
-    })
+    expect(mocks.sessions).toHaveBeenLastCalledWith(
+      { endUserId: '43', teamId: 'team-B', agentId: undefined },
+      expect.any(AbortSignal)
+    )
     expect(
       wrapper
         .findAllComponents(ElSelect)

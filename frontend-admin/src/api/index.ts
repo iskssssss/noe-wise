@@ -1852,8 +1852,11 @@ export const api = {
       post<ArtifactRecoveryResult>('/chat/deliverables/recovery-inputs', request, { signal }).then(
         normalizeArtifactRecoveryResult
       ),
-    /** 会话列表：终端用户和 agentId 均可选；按最新消息时间倒序。 */
-    sessions: (params: { endUserId?: string; agentId?: string; teamId?: string } = {}) => {
+    /** 会话列表可按终端用户和对话对象筛选，按最新消息时间倒序。 */
+    sessions: (
+      params: { endUserId?: string; agentId?: string; teamId?: string } = {},
+      signal?: AbortSignal
+    ) => {
       const q = new URLSearchParams()
       if (params.endUserId) q.set('end_user_id', params.endUserId)
       if (params.teamId) q.set('team_id', params.teamId)
@@ -1868,7 +1871,7 @@ export const api = {
           agent_id?: number | null
           team_id?: string | null
         }>
-      >(`/chat/sessions?${q.toString()}`)
+      >(`/chat/sessions?${q.toString()}`, { signal })
     },
     closeSession: (sessionId: string) =>
       post<{ session_id: string; status: 'closed' }>('/chat/sessions/close', {

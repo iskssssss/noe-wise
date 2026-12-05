@@ -147,7 +147,7 @@
         v-model="endUserId"
         aria-label="终端用户"
         :disabled="
-          !!sessionId || busy || readOnly || usersTask.busy.value || sessionsTask.busy.value
+          !!sessionId || busy || readOnly || usersTask.busy.value || sessionsTask.loading.value
         "
         filterable
         placeholder="终端用户"
@@ -161,7 +161,7 @@
           :value="user.id" /></ElSelect
       ><ElButton
         :disabled="
-          busy || readOnly || !canCreate || usersTask.busy.value || sessionsTask.busy.value
+          busy || readOnly || !canCreate || usersTask.busy.value || sessionsTask.loading.value
         "
         @click="openUserDialog"
         >新增用户</ElButton
@@ -170,7 +170,7 @@
         :aria-describedby="formTipId + '-group-0'"
         v-model="targetKey"
         aria-label="对话对象"
-        :disabled="!!sessionId || busy || readOnly || sessionsTask.busy.value"
+        :disabled="!!sessionId || busy || readOnly || sessionsTask.loading.value"
         filterable
         placeholder="选择智能体或团队"
         @change="markTargetTouched"
@@ -191,7 +191,7 @@
       ><ElButton
         :disabled="
           busy ||
-          sessionsTask.busy.value ||
+          sessionsTask.loading.value ||
           !!pendingSession ||
           !!sessionStorageError ||
           !!pendingInput ||
@@ -206,7 +206,7 @@
         aria-label="历史会话"
         :disabled="
           busy ||
-          sessionsTask.busy.value ||
+          sessionsTask.loading.value ||
           !!pendingSession ||
           !!sessionStorageError ||
           !!pendingInput ||
@@ -226,7 +226,7 @@
         :model-value="sessionScope"
         placeholder="历史范围"
         aria-label="历史范围"
-        :disabled="busy || sessionsTask.busy.value || userOpen"
+        :disabled="busy || sessionsTask.loading.value || userOpen"
         @change="refreshSessions"
       >
         <ElOption label="全部会话" value="all" /><ElOption
@@ -234,7 +234,7 @@
           value="selected"
         />
       </ElSelect>
-      <ElButton :disabled="busy || sessionsTask.busy.value" @click="refreshSessions()"
+      <ElButton :disabled="busy || sessionsTask.loading.value" @click="refreshSessions()"
         >刷新会话列表</ElButton
       >
       <ElButton v-if="sessionId" :disabled="busy" @click="readSessionState">读取会话状态</ElButton>
@@ -1066,8 +1066,9 @@ const sessionAgentUnavailable = computed(
 )
 const pendingCloses = ref(new Set<string>())
 const closeUnconfirmed = computed(() => pendingCloses.value.has(sessionId.value))
-const sessionScope = ref('all')
-let requestedSessionScope = 'all'
+type SessionScope = 'all' | 'selected'
+const sessionScope = ref<SessionScope>('all')
+let requestedSessionScope: SessionScope = 'all'
 type FrozenMessage = {
   unknown: boolean
   replyDraftKey?: string
@@ -1108,7 +1109,6 @@ const { busy, error, run } = useTask(),
   endUsers = ref<ChatEndUserItem[]>([]),
   agents = ref<Awaited<ReturnType<typeof api.agents.trialTargets>>>([]),
   teams = ref<Team[]>([]),
-  sessions = ref<Awaited<ReturnType<typeof api.chat.sessions>>>([]),
   endUserId = ref(''),
   targetKey = ref(''),
   sessionId = ref(''),
@@ -1393,8 +1393,54 @@ const pendingTitle = computed(() =>
 )
 const usersTask = useTask(),
   agentsTask = useTask(),
-  teamsTask = useTask(),
-  sessionsTask = useTask()
+  teamsTask = useTask()
+const sessionSelection = computed(() => [endUserId.value, targetKey.value] as const)
+let requestedSessionSelection: typeof sessionSelection.value | undefined
+const sessionsTask = useResource(async (signal) => {
+  const scope = requestedSessionScope,
+    identity = auth.identityVersion,
+    selection = requestedSessionSelection
+  if (selection && (!selection[0] || !selection[1]))
+    throw Error('请先选择终端用户及智能体或团队，再筛选历史会话')
+  let params: Parameters<typeof api.chat.sessions>[0] = {}
+  if (selection) {
+    const target = selectedTarget()
+    params = { endUserId: selection[0], agentId: target.agent_id, teamId: target.team_id }
+  }
+  const items = await api.chat.sessions(params, signal)
+  return { scope, identity, selection, items }
+})
+const sessions = computed(() => {
+  const result = sessionsTask.data.value
+  if (!result || result.identity !== auth.identityVersion) return []
+  if (
+    result.selection &&
+    (result.selection[0] !== endUserId.value || result.selection[1] !== targetKey.value)
+  )
+    return []
+  return result.items
+})
+watch(
+  [sessionSelection, () => auth.identityVersion],
+  ([selection, identity], [, previousIdentity]) => {
+    if (!can('foundation.sessions.read')) {
+      sessionsTask.invalidate()
+      sessionsTask.error.value = ''
+      return
+    }
+    if (
+      identity !== previousIdentity ||
+      (requestedSessionScope === 'selected' && selection !== requestedSessionSelection)
+    )
+      void loadSessions()
+    else if (
+      requestedSessionScope === 'all' &&
+      sessionScope.value === 'selected' &&
+      !sessionsTask.loading.value
+    )
+      void refreshSessions()
+  }
+)
 async function loadUsers() {
   await usersTask.run(async () => {
     endUsers.value = await api.chat.endUsers()
@@ -2143,24 +2189,11 @@ async function restoreRecentSession() {
     if (epoch === restoreEpoch) restoringSession.value = false
   }
 }
-async function refreshSessions(scope: string = sessionScope.value) {
+async function refreshSessions(scope: SessionScope = sessionScope.value) {
   requestedSessionScope = scope
-  await sessionsTask.run(async () => {
-    if (scope === 'selected' && (!endUserId.value || !targetKey.value))
-      throw Error('请先选择终端用户及智能体或团队，再筛选历史会话')
-    const target = scope === 'selected' ? selectedTarget() : undefined
-    const nextSessions = await api.chat.sessions(
-      target
-        ? {
-            endUserId: endUserId.value,
-            agentId: target.agent_id,
-            teamId: target.team_id
-          }
-        : {}
-    )
-    sessions.value = nextSessions
-    sessionScope.value = scope
-  })
+  requestedSessionSelection = scope === 'selected' ? sessionSelection.value : undefined
+  const result = await sessionsTask.reload()
+  if (result) sessionScope.value = result.scope
 }
 async function readSessionState() {
   const target = sessionId.value,
@@ -3040,7 +3073,7 @@ const userOpen = ref(false),
     }
   })
 async function createUser() {
-  if (!canCreate.value || usersTask.busy.value || sessionsTask.busy.value) return
+  if (!canCreate.value || usersTask.busy.value || sessionsTask.loading.value) return
   await run(async () => {
     if (!userName.value.trim()) throw Error('请输入用户名称')
     const user = await api.chat.createEndUser(userName.value)
