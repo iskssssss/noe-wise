@@ -47,11 +47,9 @@
               ? 'password'
               : field.format === 'email'
                 ? 'email'
-                : (field.maxLength ?? 0) > 160
-                  ? 'textarea'
-                  : 'text'
+                : 'textarea'
           "
-          :rows="3"
+          :rows="(field.maxLength ?? 0) > 160 ? 3 : 2"
           :aria-describedby="helpId(request.id, String(key))"
         />
         <FieldTip :id="helpId(request.id, String(key))">

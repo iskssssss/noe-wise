@@ -342,11 +342,9 @@ function validate(schema: Schema, value: unknown, required: boolean) {
                     ? 'password'
                     : schema.format === 'email'
                       ? 'email'
-                      : (schema.maxLength ?? 0) > 160
-                        ? 'textarea'
-                        : 'text'
+                      : 'textarea'
               "
-              :rows="3"
+              :rows="(schema.maxLength ?? 0) > 160 ? 3 : 2"
               :step="schema.type === 'integer' ? 1 : 'any'"
               :aria-describedby="helpId(request.id, String(key))"
               :min="schema.minimum"

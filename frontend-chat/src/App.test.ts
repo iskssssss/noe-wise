@@ -1599,7 +1599,7 @@ describe('会话输入控件', () => {
       try {
         await flushPromises()
         const form = wrapper.getComponent(PendingForm)
-        const input = form.get(kind === 'tool_input' ? 'input' : 'textarea')
+        const input = form.get<HTMLTextAreaElement>('textarea')
         await input.setValue('读取前填写的内容')
         holder.state.loading = true
         holder.state.locked = true
@@ -1610,13 +1610,13 @@ describe('会话输入控件', () => {
         await form.get('form').trigger('submit')
         await flushPromises()
         expect(holder.state.submit).not.toHaveBeenCalled()
-        expect((input.element as HTMLInputElement).value).toBe('读取前填写的内容')
+        expect(input.element.value).toBe('读取前填写的内容')
         holder.state.loading = false
         holder.state.locked = false
         await flushPromises()
         expect(form.props('disabled')).toBe(false)
         expect(submit.element.disabled).toBe(false)
-        expect((input.element as HTMLInputElement).value).toBe('读取前填写的内容')
+        expect(input.element.value).toBe('读取前填写的内容')
         await form.get('form').trigger('submit')
         await flushPromises()
         expect(holder.state.submit).toHaveBeenCalledOnce()
@@ -1675,19 +1675,19 @@ describe('会话输入控件', () => {
     const wrapper = mount(App, { global: { stubs: { TeamManager: true } } })
     try {
       await flushPromises()
-      await wrapper.getComponent(PendingForm).get('input').setValue('上一动作草稿')
+      await wrapper.getComponent(PendingForm).get('textarea').setValue('上一动作草稿')
       holder.state.history.pending_interactions = [
         { ...wait('action-a', 'first'), run_revision: '3' }
       ]
       await flushPromises()
-      expect(wrapper.getComponent(PendingForm).get<HTMLInputElement>('input').element.value).toBe(
-        '上一动作草稿'
-      )
+      expect(
+        wrapper.getComponent(PendingForm).get<HTMLTextAreaElement>('textarea').element.value
+      ).toBe('上一动作草稿')
       holder.state.history.pending_interactions = [wait('action-b', 'second')]
       await flushPromises()
       const form = wrapper.getComponent(PendingForm)
-      expect(form.get<HTMLInputElement>('input').element.value).toBe('')
-      await form.get('input').setValue('新动作内容')
+      expect(form.get<HTMLTextAreaElement>('textarea').element.value).toBe('')
+      await form.get('textarea').setValue('新动作内容')
       await form.get('form').trigger('submit')
       await flushPromises()
       expect(holder.state.submit).toHaveBeenCalledWith(

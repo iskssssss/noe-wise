@@ -31,6 +31,46 @@ const pending: Pending = {
   }
 }
 describe('独立工具补参表单', () => {
+  it('按工具表单原样提交长度受限的多行备注', async () => {
+    const request = pending.card!.requests![0]!
+    const wrapper = mount(PendingForm, {
+      props: {
+        pending: {
+          ...pending,
+          card: {
+            ...pending.card!,
+            requests: [
+              {
+                ...request,
+                requested_schema: {
+                  type: 'object',
+                  required: ['note'],
+                  properties: { note: { type: 'string', title: '备注', maxLength: 80 } }
+                }
+              }
+            ]
+          }
+        },
+        busy: false
+      }
+    })
+    try {
+      const note = '核对订单 A-42\n退回采购复核'
+      const input = wrapper.get<HTMLInputElement | HTMLTextAreaElement>('input, textarea')
+      await input.setValue(note)
+      expect(input.element.value).toBe(note)
+      await wrapper.get('form').trigger('submit')
+      await flushPromises()
+      const submitted = wrapper.emitted('submit')![0]![0] as ToolSubmission
+      expect(JSON.parse(submitted.tool_input.responses.request.result.canonical_json)).toEqual({
+        action: 'accept',
+        content: { note }
+      })
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
   it.each([
     { type: 'integer', text: '9007199254740993', expected: undefined },
     { type: 'integer', text: '9007199254740991', expected: 9007199254740991 },
@@ -735,8 +775,8 @@ describe('补参选择的值与展示语义', () => {
         busy: false
       }
     })
-    await wrapper.findAll('input')[1]!.setValue('先填写，再清空')
-    await wrapper.findAll('input')[1]!.setValue('')
+    await wrapper.findAll('textarea')[1]!.setValue('先填写，再清空')
+    await wrapper.findAll('textarea')[1]!.setValue('')
     await wrapper.get('form').trigger('submit')
     await flushPromises()
     expect(submittedContent(wrapper)).toEqual({ note: '', explanation: '' })
@@ -764,7 +804,7 @@ describe('补参选择的值与展示语义', () => {
         busy: false
       }
     })
-    const input = wrapper.get('input')
+    const input = wrapper.get('textarea')
     const help = input.attributes('aria-describedby')
     expect(help).toBeTruthy()
     expect(

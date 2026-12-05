@@ -55,6 +55,24 @@ function textRequest(
   }
 }
 describe('机构工具参数表单', () => {
+  it('按工具表单原样提交长度受限的多行备注', async () => {
+    const request = textRequest({ note: { type: 'string', title: '备注', maxLength: 80 } }, [
+      'note'
+    ])
+    const wrapper = mount(ToolInputForm, { props: { pending: request, busy: false } })
+    try {
+      const note = '核对订单 A-42\n退回采购复核'
+      const input = wrapper.get<HTMLInputElement | HTMLTextAreaElement>('input, textarea')
+      await input.setValue(note)
+      expect(input.element.value).toBe(note)
+      await wrapper.get('form').trigger('submit')
+      await flushPromises()
+      expect(response(wrapper).body).toEqual({ action: 'accept', content: { note } })
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
   it('保留显式空文本和空白字符，省略未填写的可选文本', async () => {
     const request = textRequest(
       {
@@ -66,7 +84,7 @@ describe('机构工具参数表单', () => {
       ['note', 'whitespace']
     )
     const wrapper = mount(ToolInputForm, { props: { pending: request, busy: false } })
-    await wrapper.findAll('input')[2]!.setValue('')
+    await wrapper.findAll('textarea')[2]!.setValue('')
     await wrapper.get('form').trigger('submit')
     await flushPromises()
     expect(wrapper.emitted('respond')).toHaveLength(1)
@@ -167,7 +185,7 @@ it.each([
     } as RuntimePendingInteraction
     const wrapper = mount(ToolInputForm, { props: { pending: request, busy: false } })
     try {
-      await wrapper.get('input').setValue(text)
+      await wrapper.get('textarea').setValue(text)
       await wrapper.get('form').trigger('submit')
       await flushPromises()
       if (valid) expect(response(wrapper).body).toEqual({ action: 'accept', content: { text } })

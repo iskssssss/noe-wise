@@ -776,18 +776,18 @@ describe('聊天会话原子切换', () => {
     input.vm.$emit('update:modelValue', '')
     const forms = wrapper.findAllComponents(ToolInputForm)
     expect(forms).toHaveLength(2)
-    await forms[0]!.get('input').setValue('第一个任务的草稿')
+    await forms[0]!.get('textarea').setValue('第一个任务的草稿')
     const selector = wrapper
       .findAllComponents(ElSelect)
       .find((field) => field.props('placeholder') === '选择需要回复的任务')!
     selector.vm.$emit('update:modelValue', 'second')
     await flushPromises()
     expect(forms[0]!.isVisible()).toBe(false)
-    await forms[1]!.get('input').setValue('第二个任务的草稿')
+    await forms[1]!.get('textarea').setValue('第二个任务的草稿')
     selector.vm.$emit('update:modelValue', 'first')
     await flushPromises()
-    expect((forms[0]!.get('input').element as HTMLInputElement).value).toBe('第一个任务的草稿')
-    expect((forms[1]!.get('input').element as HTMLInputElement).value).toBe('第二个任务的草稿')
+    expect(forms[0]!.get<HTMLTextAreaElement>('textarea').element.value).toBe('第一个任务的草稿')
+    expect(forms[1]!.get<HTMLTextAreaElement>('textarea').element.value).toBe('第二个任务的草稿')
     mocks.confirm.mockResolvedValue(false)
     sessions.vm.$emit('change', 'B')
     await flushPromises()
@@ -1899,7 +1899,7 @@ describe('待办回复沿已确认会话目标派发', () => {
       await wrapper.get('.pending-card form').trigger('submit')
     } else {
       const form = wrapper.getComponent(ToolInputForm)
-      await form.get('input').setValue('原工具文本')
+      await form.get('textarea').setValue('原工具文本')
       await form.trigger('submit')
     }
     await flushPromises()
@@ -2036,7 +2036,7 @@ describe('待办回复沿已确认会话目标派发', () => {
       )
     else
       expect(
-        (wrapper.getComponent(ToolInputForm).get('input').element as HTMLInputElement).value
+        wrapper.getComponent(ToolInputForm).get<HTMLTextAreaElement>('textarea').element.value
       ).toBe('原工具文本')
     expect(wrapper.text()).toContain(type === 'user_input' ? '请补充说明' : '工具补参')
   })
