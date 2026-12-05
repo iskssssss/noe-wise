@@ -100,11 +100,40 @@ describe('历史读取状态的真实页面入口', () => {
     expect(holder.state.refreshSessions).toHaveBeenCalledOnce()
     expect(holder.state.sessionId.value).toBe('saved')
     expect(holder.state.draft.value).toBe('尚未发送的内容')
-    expect((wrapper.get('input[aria-label="搜索会话"]').element as HTMLInputElement).value).toBe('已保存')
+    expect((wrapper.get('input[aria-label="搜索会话"]').element as HTMLInputElement).value).toBe(
+      '已保存'
+    )
     holder.state.sessionsLoading.value = true
     await flushPromises()
     expect(button('刷新会话').attributes('disabled')).toBeDefined()
     expect(wrapper.get('nav[aria-label="历史会话"]').text()).toContain('已保存历史')
+  })
+
+  it('已选对象正在恢复会话时，播报读取进度并在结束后显示原消息', async () => {
+    await wrapper.get('[aria-label="收起会话导航"]').trigger('click')
+    const timeline = wrapper.get('[aria-label="会话消息"]')
+    holder.state.connecting.value = true
+    holder.state.sessionsLoading.value = true
+    await flushPromises()
+    expect(timeline.get('[role="status"]').text()).toBe('正在读取会话…')
+    expect(timeline.text()).not.toContain('今天想完成什么')
+    expect(timeline.text()).not.toContain('先制定计划')
+    expect(wrapper.get('[aria-label="发送消息"]').attributes('disabled')).toBeDefined()
+
+    holder.state.sessionsLoading.value = false
+    holder.state.loading.value = true
+    holder.state.sessionId.value = 'existing'
+    await flushPromises()
+    expect(timeline.get('[role="status"]').text()).toBe('正在读取会话…')
+
+    holder.state.history.value.messages = [
+      { message_id: 'saved', message_version: 1, role: 'user', content: '已经保存的任务' }
+    ]
+    holder.state.loading.value = false
+    holder.state.connecting.value = false
+    await flushPromises()
+    expect(timeline.get('[role="status"]').text()).toBe('')
+    expect(timeline.text()).toContain('已经保存的任务')
   })
 
   it('首次历史失败不显示新会话欢迎页，提供原地只读恢复入口', async () => {

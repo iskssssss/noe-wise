@@ -170,6 +170,20 @@ try {
         path: join(fixture.evidence, 'interrupted-directory.png'),
         animations: 'disabled'
       })
+    await page.getByRole('button', { name: '收起会话导航' }).click()
+    await expect(history).toBeHidden()
+    const timeline = page.getByRole('region', { name: '会话消息' })
+    const waiting = {
+      loading: await timeline.getByText('正在读取会话…', { exact: true }).count(),
+      announcement: await timeline.getByRole('status').filter({ hasText: '正在读取会话' }).count(),
+      welcome: await timeline.getByRole('heading', { name: '今天想完成什么？' }).count(),
+      planning: await timeline.getByRole('button', { name: '先制定计划' }).count()
+    }
+    if (fixture.evidence)
+      await page.screenshot({
+        path: join(fixture.evidence, 'interrupted-timeline.png'),
+        animations: 'disabled'
+      })
 
     let historyAfterInterruption
     page.on('response', (item) => {
@@ -188,9 +202,10 @@ try {
       })
       await writeFile(
         join(fixture.evidence, 'interrupted-restore.json'),
-        JSON.stringify({ savedSession, resumedHistory, chatSubmissions: chats }, null, 2)
+        JSON.stringify({ savedSession, waiting, resumedHistory, chatSubmissions: chats }, null, 2)
       )
     }
+    assert.deepEqual(waiting, { loading: 1, announcement: 1, welcome: 0, planning: 0 })
     assert.equal(savedSession, fixture.session)
     assert.equal(resumedHistory?.session_id, fixture.session)
     await expect(page.getByRole('region', { name: '会话消息' })).toContainText(

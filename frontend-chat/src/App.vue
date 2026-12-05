@@ -138,6 +138,7 @@ const targetDirectoryState = computed(() => {
   if (c.targetsError) return 'error'
   return !c.agents.length && !c.teams.some((team) => team.status !== 'disabled') ? 'empty' : ''
 })
+const readingConversation = computed(() => c.loading || (c.connecting && Boolean(c.target)))
 const composerExpanded = computed(() =>
   Boolean(
     c.active ||
@@ -188,7 +189,7 @@ const composerHelp = computed(() =>
         ? '正在请求取消，请等待结果。'
         : c.pendingInput
           ? '请先恢复观察或重试原请求。'
-          : c.loading
+          : readingConversation.value
             ? '正在读取会话，请稍候。'
             : c.history.pending_interactions.length
               ? '上方任务正在等待回复，也可以发送消息启动另一项任务。'
@@ -1365,8 +1366,10 @@ const formTipId = useId()
             @click="loadEarlier"
             >加载更早消息</ChatButton
           >
-          <p v-if="c.loading" class="muted">正在读取会话…</p>
-          <div v-if="c.historyReadFailed && !c.loading">
+          <div role="status">
+            <p v-if="readingConversation" class="muted">正在读取会话…</p>
+          </div>
+          <div v-if="c.historyReadFailed && !readingConversation">
             <p class="muted" role="status">
               会话记录尚未读取成功，已有内容和草稿仍保留。请重新读取后发送。
             </p>
@@ -1379,7 +1382,7 @@ const formTipId = useId()
               !c.history.pending_interactions.length &&
               !c.history.work_plans?.length &&
               !c.active &&
-              !c.loading &&
+              !readingConversation &&
               !c.historyReadFailed
             "
             class="empty-state"
