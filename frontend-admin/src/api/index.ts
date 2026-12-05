@@ -1785,8 +1785,10 @@ export const api = {
       get<ChatRunDeliveryStatus>(
         `/chat/runs/delivery?${new URLSearchParams({ session_id: sessionId, run_id: runId })}`
       ),
-    goals: (sessionId: string) =>
-      get<ChatGoalStatus>(`/chat/goals?${new URLSearchParams({ session_id: sessionId })}`),
+    goals: (sessionId: string, signal?: AbortSignal) =>
+      get<ChatGoalStatus>(`/chat/goals?${new URLSearchParams({ session_id: sessionId })}`, {
+        signal
+      }),
     createGoal: (sessionId: string, commandId: string, objective: string, maxRounds: number) =>
       post<ChatGoalStatus>('/chat/goals/create', {
         session_id: sessionId,

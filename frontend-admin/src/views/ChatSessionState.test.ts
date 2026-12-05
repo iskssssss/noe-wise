@@ -38,7 +38,8 @@ const mocks = vi.hoisted(() => ({
   previewTicket: vi.fn(),
   goals: vi.fn(),
   collaboration: vi.fn(),
-  createGoal: vi.fn()
+  createGoal: vi.fn(),
+  pauseGoal: vi.fn()
 }))
 vi.mock('../api', () => ({
   api: {
@@ -54,6 +55,7 @@ vi.mock('../api', () => ({
       submit: mocks.submit,
       runBudget: mocks.budget,
       createGoal: mocks.createGoal,
+      pauseGoal: mocks.pauseGoal,
       goals: mocks.goals,
       artifacts: mocks.artifacts,
       previewTicket: mocks.previewTicket,
@@ -434,6 +436,50 @@ describe('聊天会话原子切换', () => {
       .trigger('click')
     await flushPromises()
     expect(mocks.createGoal).toHaveBeenLastCalledWith('A', expect.any(String), '继续业务交付', 1024)
+  })
+  it('保留目标页签切换会话时读取新目标，晚到的旧目标不能替换控制对象', async () => {
+    const { sessions } = await setup()
+    const second = {
+      goal: {
+        goal_id: 'goal-b',
+        objective: '完成 B 的交付',
+        state: 'ACTIVE',
+        revision: 7,
+        rounds_started: 2,
+        max_rounds: 8
+      }
+    }
+    let finishFirst!: (value: { goal: { objective: string } }) => void
+    mocks.goals
+      .mockReturnValueOnce(
+        new Promise((resolve) => {
+          finishFirst = resolve
+        })
+      )
+      .mockResolvedValueOnce(second)
+    mocks.pauseGoal.mockResolvedValue({ goal: { ...second.goal, state: 'PAUSED', revision: 8 } })
+    const tab = wrapper.findAll('[role="tab"]').find((item) => item.text() === '计划与目标')!
+    await tab.trigger('click')
+    await flushPromises()
+    expect(mocks.goals.mock.calls.map(([id]) => id)).toEqual(['A'])
+
+    sessions.vm.$emit('change', 'B')
+    await flushPromises()
+    expect(mocks.goals.mock.calls.map(([id]) => id)).toEqual(['A', 'B'])
+    expect(tab.attributes('aria-selected')).toBe('true')
+    expect(wrapper.text()).toContain('完成 B 的交付')
+
+    finishFirst({ goal: { objective: '旧会话 A 的目标' } })
+    await flushPromises()
+    expect(wrapper.text()).not.toContain('旧会话 A 的目标')
+    expect(mocks.pauseGoal).not.toHaveBeenCalled()
+    await wrapper
+      .findAll('button')
+      .find((button) => button.text() === '暂停')!
+      .trigger('click')
+    await flushPromises()
+    expect(mocks.pauseGoal).toHaveBeenCalledExactlyOnceWith('B', expect.any(String), 7)
+    expect(wrapper.text()).toContain('PAUSED')
   })
   it('按所选运行展示过程，默认最新轮次并保留关联子任务', async () => {
     const process = (run: string, title: string, root = run) => ({

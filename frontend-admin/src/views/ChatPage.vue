@@ -628,8 +628,10 @@
           >打开完整运行追踪</RouterLink
         ></ElTabPane
       >
-      <ElTabPane label="计划与目标"
-        ><ElDescriptions v-if="goal?.goal" :column="1" border
+      <ElTabPane label="计划与目标" name="goal">
+        <p v-if="goalLoading" role="status">正在读取目标…</p>
+        <ElButton v-else-if="goalError" :disabled="busy" @click="loadGoal">重新读取目标</ElButton>
+        <ElDescriptions v-if="goal?.goal" :column="1" border
           ><ElDescriptionsItem label="目标">{{ goal.goal.objective }}</ElDescriptionsItem
           ><ElDescriptionsItem label="状态">{{ goal.goal.state }}</ElDescriptionsItem
           ><ElDescriptionsItem label="轮次"
@@ -638,7 +640,7 @@
         ><ElForm
           label-position="top"
           @submit.prevent
-          :disabled="busy || readOnly"
+          :disabled="goalLoading || busy || readOnly"
           scroll-to-error
           @keydown.capture="guardFormEnter"
           ><ElFormItem label="目标"
@@ -990,10 +992,7 @@ import {
   type ChatStreamRequest,
   type ChatTarget
 } from '../api'
-import {
-  CHAT_GOAL_DEFAULT_MAX_ROUNDS,
-  type ChatGoalStatus
-} from '@skillforge/shared/components/chatGoal'
+import { CHAT_GOAL_DEFAULT_MAX_ROUNDS } from '@skillforge/shared/components/chatGoal'
 import type { BrowserDevices, BrowserTask } from '@skillforge/shared/components/chatBrowser'
 import type { ChatHitlResponse } from '@skillforge/shared/types/chatCollaboration'
 import type { ChatReferenceView } from '@skillforge/shared/components/chatReferences'
@@ -2002,7 +2001,6 @@ function clearSessionView() {
   mediaIds.value = []
   readError.value = ''
   connection.value = '未连接'
-  goal.value = undefined
   artifacts.value = []
   devices.value = undefined
   resetBrowserView()
@@ -2643,9 +2641,27 @@ function appendSteeringToMessage() {
 }
 const objective = ref(''),
   maxRounds = ref(CHAT_GOAL_DEFAULT_MAX_ROUNDS),
-  goal = ref<ChatGoalStatus>(),
   devices = ref<BrowserDevices>()
 const activePanel = ref('0')
+const {
+  data: goal,
+  loading: goalLoading,
+  error: goalError,
+  reload: loadGoal,
+  invalidate: invalidateGoal
+} = useResource((signal) => api.chat.goals(sessionId.value, signal))
+watch(
+  [sessionId, activePanel, () => auth.identityVersion],
+  ([session, panel, identity], [previousSession, , previousIdentity]) => {
+    invalidateGoal()
+    goalError.value = ''
+    if (session !== previousSession || identity !== previousIdentity) goal.value = undefined
+    if (session && panel === 'goal') void loadGoal()
+  }
+)
+watch(goalError, (value) => {
+  if (value) message.error(value)
+})
 const messageViewport = ref<HTMLElement>(),
   followingMessages = ref(true)
 function showLatestMessages() {
@@ -2787,37 +2803,44 @@ function browserTaskCleanup(item: BrowserTask) {
 }
 async function refreshPanels(tab?: string | number) {
   browserPanelActive.value = tab === 'browser'
-  if (browserPanelActive.value || tab === 'artifacts') return
+  if (browserPanelActive.value || tab === 'artifacts' || tab === 'goal') return
   if (!sessionId.value) return
   await run(async () => {
-    ;[goal.value, collaboration.value] = await Promise.all([
-      api.chat.goals(sessionId.value),
-      api.chat.collaboration(sessionId.value)
-    ])
+    collaboration.value = await api.chat.collaboration(sessionId.value)
   })
 }
 async function createGoal() {
-  if (readOnly.value) return
+  if (readOnly.value || goalLoading.value) return
+  const session = sessionId.value,
+    identity = auth.identityVersion
   await run(async () => {
     if (!objective.value.trim()) throw Error('请输入目标')
-    goal.value = await api.chat.createGoal(
-      sessionId.value,
+    const result = await api.chat.createGoal(
+      session,
       crypto.randomUUID(),
       objective.value,
       maxRounds.value
     )
+    if (pageDisposed || session !== sessionId.value || identity !== auth.identityVersion) return
+    invalidateGoal()
+    goal.value = result
     objective.value = ''
   })
 }
 async function controlGoal(op: 'pause' | 'resume') {
-  if (readOnly.value) return
+  if (readOnly.value || goalLoading.value) return
+  const session = sessionId.value,
+    identity = auth.identityVersion
   await run(async () => {
     if (!goal.value?.goal) return
-    goal.value = await (op === 'pause' ? api.chat.pauseGoal : api.chat.resumeGoal)(
-      sessionId.value,
+    const result = await (op === 'pause' ? api.chat.pauseGoal : api.chat.resumeGoal)(
+      session,
       crypto.randomUUID(),
       goal.value.goal.revision
     )
+    if (pageDisposed || session !== sessionId.value || identity !== auth.identityVersion) return
+    invalidateGoal()
+    goal.value = result
   })
 }
 const referenceTarget = shallowRef<ChatArtifact>()
