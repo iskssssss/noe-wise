@@ -721,21 +721,21 @@ describe('validateWorkflow', () => {
     expect(validateWorkflow(nodes, edges).some((e) => e.includes('缺少工具名'))).toBe(true)
   })
 
-  it('同节点多条无条件出边被检出（引擎仅走 priority 最高一条，其余永不可达）', () => {
-    edges = [
-      { id: 'e1', source: 'a', target: 'b' },
-      { id: 'e2', source: 'a', target: 'c' }
-    ]
-    const errs = validateWorkflow(nodes, edges)
-    expect(errs.some((e) => e.includes('无条件出边'))).toBe(true)
+  it('同源默认出边即使优先级不同也报告配置错误', () => {
+    edges.push({ id: 'e4', source: 'a', target: 'e', priority: 20 })
+    expect(workflowProblems(nodes, edges, defaultWorkflowMeta())).toContainEqual({
+      code: 'LOCAL_VALIDATION',
+      severity: 'error',
+      objectRef: 'workflow',
+      fieldPath: '',
+      message:
+        "节点 '测试节点' 有 2 条默认出边。同一节点最多保留一条默认出边，请为其他出边设置条件或删除。"
+    })
   })
 
-  it('有条件分支出边不误报无条件歧义', () => {
-    edges = [
-      { id: 'e1', source: 'a', target: 'b', condition: '${state.ok} == true' },
-      { id: 'e2', source: 'a', target: 'c' }
-    ]
-    expect(validateWorkflow(nodes, edges).some((e) => e.includes('无条件出边'))).toBe(false)
+  it('同一节点可同时配置条件出边和一条默认出边', () => {
+    edges.push({ id: 'e4', source: 'a', target: 'e', condition: '${state.ok} == true' })
+    expect(validateWorkflow(nodes, edges).some((e) => e.includes('默认出边'))).toBe(false)
   })
 })
 

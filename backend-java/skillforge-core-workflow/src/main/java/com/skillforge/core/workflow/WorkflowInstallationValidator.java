@@ -76,7 +76,10 @@ public class WorkflowInstallationValidator {
     }
 
     public void validate(long tenant, long instanceId, Map<String, Object> definition, WorkflowInstallationBindings bindings) {
-        WorkflowDefinitionContract.validate(definition);
+        try { WorkflowDefinitionContract.validate(definition); }
+        catch (WorkflowDefinitionContract.DuplicateDefaultEdgeRejected rejected) {
+            throw invalid(rejected.getMessage());
+        }
         for (var raw : WorkflowDefinitionContract.list(definition.getOrDefault("edges", List.of()), "edges")) {
             var edge = WorkflowDefinitionContract.object(raw, "edge");
             try { WorkflowDefinitionContract.edgePriority(edge.get("priority")); }

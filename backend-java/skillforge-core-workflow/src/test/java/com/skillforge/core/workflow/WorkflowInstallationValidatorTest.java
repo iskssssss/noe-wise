@@ -50,6 +50,22 @@ class WorkflowInstallationValidatorTest {
         org.mockito.Mockito.verifyNoInteractions(catalog, registry, targets, installations);
     }
 
+    @Test
+    void rejectsAnAmbiguousPublishedDefinitionBeforeResolvingInstallationBindings() {
+        Map<String, Object> definition = Map.of(
+                "nodes", List.of(Map.of("id", "start", "type", "start"),
+                        Map.of("id", "review", "type", "end"), Map.of("id", "approve", "type", "end")),
+                "edges", List.of(Map.of("from", "start", "to", "review"),
+                        Map.of("from", "start", "to", "approve", "condition", " ")));
+
+        var rejected = assertThrows(ApiException.class, () -> validator.validateForExecution(
+                TENANT, 11L, definition, WorkflowInstallationBindings.empty()));
+
+        assertEquals(HttpStatus.UNPROCESSABLE_ENTITY, rejected.getStatus());
+        org.junit.jupiter.api.Assertions.assertTrue(rejected.getMessage().contains("最多只能有一条默认连线"));
+        org.mockito.Mockito.verifyNoInteractions(catalog, registry, targets, installations);
+    }
+
     private static final long TENANT = 7L;
     private static final String TOOL_KEY = "public-http-get";
     private static final String KNOWLEDGE_KEY = "knowledge-source-43";

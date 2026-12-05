@@ -53,6 +53,9 @@ public class WorkflowDraftValidator {
             };
             problems.add(error(code, "node:" + rejected.nodeId(),
                     "nodes[" + rejected.nodeIndex() + "]." + rejected.field(), rejected.getMessage()));
+        } catch (WorkflowDefinitionContract.DuplicateDefaultEdgeRejected rejected) {
+            String ref = "edges[" + rejected.edgeIndex() + "]";
+            problems.add(error("WF_EDGE_DUPLICATE_DEFAULT", ref, ref + ".condition", rejected.getMessage()));
         } catch (IllegalArgumentException rejected) {
             problems.add(error("WF_CAPABILITY_BINDING_CONTRACT", "workflow", "meta.capability_requirements", rejected.getMessage()));
         }

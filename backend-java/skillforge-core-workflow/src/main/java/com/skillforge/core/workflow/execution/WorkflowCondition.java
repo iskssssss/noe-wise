@@ -19,7 +19,7 @@ public final class WorkflowCondition {
 
     /** 空条件表示默认边；非空条件必须完整匹配语法，不能忽略尾部文本。 */
     public static Expression compile(String source) {
-        if (source == null || source.isBlank()) return null;
+        if (isDefault(source)) return null;
         var parser = new Parser(source);
         boolean negate = false;
         while (parser.consume("!")) negate = !negate;
@@ -27,6 +27,10 @@ public final class WorkflowCondition {
         parser.space();
         if (parser.position != source.length()) throw parser.invalid("存在多余文本或不支持的运算符");
         return negate ? new Negation(expression) : expression;
+    }
+
+    static boolean isDefault(Object source) {
+        return source == null || source instanceof String text && text.isBlank();
     }
 
     /** 调用边界将语法错误映射为字段问题或422，技术异常不在此捕获。 */

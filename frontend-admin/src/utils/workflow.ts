@@ -449,7 +449,7 @@ export function workflowYaml(
       )
     } else {
       lines.push(`  - from: ${e.source}`, `    to: ${e.target}`)
-      // 无条件边也保留 priority（非 0 时输出）：用户设置的优先级在保存/往返中不丢失（D15）
+      // 非零 priority 仅为往返保留，默认边仍只在条件均未命中时使用。
       if (priority !== 0) {
         lines.push(`    priority: ${priority}`)
       }
@@ -1663,8 +1663,7 @@ export function validateWorkflow(
       )
     }
   })
-  // 出边歧义检测：同节点多条无条件边时引擎仅按 priority 降序取第一条，
-  // 其余无条件边永不可达（其余为有条件分支时正常，仅无条件重复是缺陷）
+  // 每个源节点至多有一条默认出边。priority 只用于条件边求值顺序。
   const plainOut = new Map<string, number>()
   edges.forEach((e) => {
     if (!e.condition?.trim()) plainOut.set(e.source, (plainOut.get(e.source) ?? 0) + 1)

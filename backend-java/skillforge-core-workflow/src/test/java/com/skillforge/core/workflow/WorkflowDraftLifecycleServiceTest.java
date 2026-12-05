@@ -403,6 +403,37 @@ class WorkflowDraftLifecycleServiceTest {
     }
 
     @Test
+    void duplicateDefaultEdgeRemainsEditableAndBlocksPublicationWithoutCatalogEffects() {
+        var definition = new LinkedHashMap<>(validDefinition());
+        definition.put("nodes", List.of(
+                Map.of("id", "start", "type", "start"),
+                Map.of("id", "review", "type", "output", "message", "进入人工复核"),
+                Map.of("id", "accept", "type", "output", "message", "自动放行")));
+        definition.put("edges", List.of(
+                Map.of("from", "start", "to", "review", "priority", 20),
+                Map.of("from", "start", "to", "accept", "condition", " ", "priority", 1)));
+        when(containers.selectOne(any())).thenReturn(container(4L));
+        when(drafts.selectOne(any())).thenReturn(draft(4L, validDefinition()));
+        when(containers.advanceDraftRevision(42L, 7L, 4L, 5L)).thenReturn(1);
+
+        var saved = service.save(7L, "flow", 4L, definition);
+
+        assertEquals(5L, saved.revision());
+        assertEquals(definition, saved.definition());
+        var problems = saved.problems().stream().filter(WorkflowValidationProblem::isError).toList();
+        assertEquals(List.of("WF_EDGE_DUPLICATE_DEFAULT"), problems.stream().map(WorkflowValidationProblem::code).toList());
+        assertEquals("edges[1].condition", problems.getFirst().fieldPath());
+
+        when(drafts.selectOne(any())).thenReturn(draft(5L, saved.definition()));
+        var rejected = assertThrows(ApiException.class, () -> service.publish(7L, "flow", 5L));
+        assertEquals(HttpStatus.UNPROCESSABLE_ENTITY, rejected.getStatus());
+        assertEquals(problems, ((Map<?, ?>) rejected.getDetail()).get("problems"));
+        verify(versions, never()).insert(any(WorkflowDefinitionVersionDO.class));
+        verify(containers, never()).activateDefinitionVersion(anyLong(), anyLong(), anyLong(), anyLong());
+        org.mockito.Mockito.verifyNoInteractions(capabilityBridge);
+    }
+
+    @Test
     void conditionSyntaxProblemsIdentifyEachInvalidEdgeWithoutRejectingValidExpressions() {
         var definition = new LinkedHashMap<>(validDefinition());
         definition.put("edges", List.of(

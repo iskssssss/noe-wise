@@ -410,7 +410,7 @@ export const adminZhCN = {
       negate: '取反（!）',
       deleteCondition: '删除条件',
       delete: '删除',
-      unconditional: '无条件流转（任何情况都走该边）',
+      unconditional: '默认边（没有条件命中时走此边）',
       addCondition: '添加条件',
       rawExpression: '原始表达式',
       gotIt: '知道了',
@@ -418,9 +418,9 @@ export const adminZhCN = {
       edge: '连线',
       conditionExpression: '条件表达式',
       conditionExpressionTip:
-        "留空为无条件流转（默认边）；可视化构建或切「原始表达式」手写；条件仅允许 ${'{'}state.*{'}'} / ${'{'}extracted.*{'}'}",
+        "留空为默认边，仅在没有条件命中时使用。可视化构建或切「原始表达式」手写，条件仅允许 ${'{'}state.*{'}'} / ${'{'}extracted.*{'}'}",
       priority: '优先级',
-      priorityTip: '数值越大越优先求值，用于多条件分支排序；缺省 0',
+      priorityTip: '仅用于条件边排序，数值越大越先求值，缺省为 0',
       deleteEdge: '删除连线',
       done: '完成',
       variable: '变量',
@@ -555,7 +555,8 @@ export const adminZhCN = {
         duplicateNodeId: '节点 id 重复: {id}',
         edgeSourceNotFound: "边#{index}: source '{source}' 不存在",
         edgeTargetNotFound: "边#{index}: target '{target}' 不存在",
-        ambiguousEdges: "节点 '{name}' 有 {count} 条无条件出边，仅优先级最高一条生效，其余永不可达",
+        ambiguousEdges:
+          "节点 '{name}' 有 {count} 条默认出边。同一节点最多保留一条默认出边，请为其他出边设置条件或删除。",
         nodeUnconnected: "节点 '{name}' 未连接",
         unsupportedType:
           "节点 '{name}' 使用了不支持的类型 '{type}'；原始 http 节点已移除，请改用 tool 节点",

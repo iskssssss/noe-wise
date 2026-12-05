@@ -87,6 +87,34 @@ class WorkflowDefinitionContractTest {
     }
 
     @Test
+    void permitsOneDefaultPerSourceAndIdentifiesTheSecondDefaultAcrossConditionRepresentations() {
+        var nodes = List.of(Map.of("id", "start", "type", "start"),
+                Map.of("id", "branch", "type", "condition"), Map.of("id", "review", "type", "end"),
+                Map.of("id", "accept", "type", "end"));
+        var start = Map.<String, Object>of("from", "start", "to", "branch");
+        var conditionalReview = Map.<String, Object>of("from", "branch", "to", "review",
+                "condition", "${state.requires_review} == true", "priority", 30);
+        var conditionalAccept = Map.<String, Object>of("from", "branch", "to", "accept",
+                "condition", "${state.approved} == true", "priority", 10);
+        var firstDefault = Map.<String, Object>of("from", "branch", "to", "review", "priority", 20);
+        var omitted = Map.<String, Object>of("from", "branch", "to", "accept", "priority", 1);
+        var explicitNull = new LinkedHashMap<>(omitted);
+        explicitNull.put("condition", null);
+        for (var fallback : List.of(omitted, explicitNull,
+                Map.<String, Object>of("from", "branch", "to", "accept", "condition", "", "priority", 1),
+                Map.<String, Object>of("from", "branch", "to", "accept", "condition", " \t ", "priority", 1))) {
+            WorkflowDefinitionContract.validate(Map.of("entry", "start", "nodes", nodes,
+                    "edges", List.of(start, conditionalReview, conditionalAccept, fallback)));
+
+            var duplicate = Map.<String, Object>of("entry", "start", "nodes", nodes,
+                    "edges", List.of(start, conditionalReview, firstDefault, conditionalAccept, fallback));
+            var rejected = assertThrows(WorkflowDefinitionContract.DuplicateDefaultEdgeRejected.class,
+                    () -> WorkflowDefinitionContract.validate(duplicate));
+            assertEquals(4, rejected.edgeIndex());
+        }
+    }
+
+    @Test
     void waitTimeoutsAreValidatedAtTheNodeBeforeRuntimeConversion() {
         var parser = new WorkflowParser();
         var validator = new WorkflowDraftValidator();

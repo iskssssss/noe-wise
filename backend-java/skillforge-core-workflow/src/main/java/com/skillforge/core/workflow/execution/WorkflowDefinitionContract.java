@@ -12,7 +12,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 
-/** 发布、安装与执行共享的能力槽契约；不解析租户资源或凭据。 */
+/** 发布、安装与执行共享的定义契约；不解析租户资源或凭据。 */
 public final class WorkflowDefinitionContract {
     /** 结构解析保留完整目标契约；生产发布和准入只接受当前已装配的节点。 */
     public static void requireExecutable(Map<String, Object> definition) {
@@ -160,6 +160,17 @@ public final class WorkflowDefinitionContract {
         public String field() { return field; }
     }
 
+    public static final class DuplicateDefaultEdgeRejected extends IllegalArgumentException {
+        private final int edgeIndex;
+
+        DuplicateDefaultEdgeRejected(int edgeIndex, String from) {
+            super("节点 " + from + " 最多只能有一条默认连线，请为此连线添加条件或删除它");
+            this.edgeIndex = edgeIndex;
+        }
+
+        public int edgeIndex() { return edgeIndex; }
+    }
+
     static boolean isHumanResponseDestination(String target) {
         return target != null && target.matches("(?:state|extracted)(?:\\.[A-Za-z][A-Za-z0-9_]*)?");
     }
@@ -177,7 +188,7 @@ public final class WorkflowDefinitionContract {
         throw invalid("连接优先级必须为 -2147483648 至 2147483647 的整数");
     }
 
-    /** 节点字段与槽引用在发布和运行时同时校验，导入不能成为旁路。 */
+    /** 定义和槽引用在发布和运行时同时校验，导入不能成为旁路。 */
     public static void validate(Map<String, Object> definition) {
         var requirements = requirements(definition);
         var tools = tools(definition);
@@ -219,6 +230,18 @@ public final class WorkflowDefinitionContract {
             }
             if (type.equals("script")) {
                 validateScriptNode(node, resources);
+            }
+        }
+        if (definition.get("edges") instanceof List<?> edges) {
+            Set<String> defaultSources = new HashSet<>();
+            for (int index = 0; index < edges.size(); index++) {
+                if (edges.get(index) instanceof Map<?, ?> edge
+                        && edge.get("from") instanceof String from
+                        && !from.isBlank()
+                        && WorkflowCondition.isDefault(edge.get("condition"))
+                        && !defaultSources.add(from)) {
+                    throw new DuplicateDefaultEdgeRejected(index, from);
+                }
             }
         }
     }

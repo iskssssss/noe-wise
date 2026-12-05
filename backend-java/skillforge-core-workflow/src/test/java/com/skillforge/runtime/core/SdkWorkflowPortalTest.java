@@ -126,6 +126,24 @@ class SdkWorkflowPortalTest {
         assertEquals(0, nodes.get());
     }
 
+    @Test void frozenDefinitionWithTwoDefaultEdgesFailsBeforeExecutingAnyNode() throws Exception {
+        install(2, """
+                {"entry":"start",
+                 "nodes":[{"id":"start","type":"start"},{"id":"done","type":"output","message":"done"},
+                          {"id":"end","type":"end"}],
+                 "edges":[{"from":"start","to":"done","priority":20},{"from":"start","to":"end"}]}
+                """);
+        var f = fixture("duplicate-default-edge", 2);
+        var failed = assertInstanceOf(WorkflowResult.Failed.class,
+                portal().dispatchRegistered(f.registered(), f.prepared(), f.request()));
+        var saved = record(f);
+        assertEquals(WorkflowExecutionState.FAILED, saved.state());
+        assertEquals("workflow_duplicate_default_edge", saved.reasonCode().orElseThrow());
+        assertEquals(failed, portal().dispatchRegistered(f.registered(), f.prepared(), f.request()));
+        assertEquals(saved, record(f));
+        assertEquals(0, nodes.get());
+    }
+
     @Test void currentAuthenticationRevocationAfterRegistrationPreventsExecutionCreation() {
         var f = fixture("revoked", false); identities.revoke(f.authentication());
         assertThrows(IllegalArgumentException.class, () -> portal().dispatchRegistered(f.registered(), f.prepared(), f.request()));
@@ -382,6 +400,10 @@ class SdkWorkflowPortalTest {
     }
 
     private Fixture fixture(String label, boolean human) {
+        return fixture(label, human ? 1 : 0);
+    }
+
+    private Fixture fixture(String label, int offset) {
         var owner = SessionOwner.user(new SessionRef(TENANT, "session:" + label), new AgentId("10"), new EndUserId(1));
         var authentication = identities.registerTrusted(new PrincipalRef.SystemPrincipal(TENANT, "workflow-worker"), owner, "worker", "queue", Duration.ofMinutes(5));
         var identity = assertInstanceOf(IdentityPolicyPort.IdentityResult.Verified.class, identities.verify(new IdentityPolicyPort.IdentityRequest(authentication,
@@ -399,7 +421,6 @@ class SdkWorkflowPortalTest {
                 new ExecutionBudgetPort.Registration(runRef, runRef, ExecutionBudgetPort.Role.PRIMARY,
                         new ExecutionBudgetPort.Policy.Enforced(limits)), List.of(), List.of()));
         var claimed = store.claim(new Claim(runRef, "sdk-test-worker", "claim:" + label, Duration.ofMinutes(5))).orElseThrow();
-        int offset = human ? 1 : 0;
         var target = new FrozenWorkflowTarget(new WorkflowHandle("workflow:" + offset), Integer.toString(200 + offset), 1L + offset,
                 new CapabilityRef(CapabilityType.WORKFLOW, Integer.toString(50 + offset), Integer.toString(100 + offset)), Duration.ofSeconds(30), 1L);
         bindings.publish(TENANT, target);
@@ -467,6 +488,10 @@ class SdkWorkflowPortalTest {
         String definition = human
                 ? "{\"entry\":\"start\",\"nodes\":[{\"id\":\"start\",\"type\":\"start\"},{\"id\":\"human\",\"type\":\"human_input\",\"prompt\":\"请确认\",\"result_to\":\"state.confirmation\"},{\"id\":\"done\",\"type\":\"output\",\"message\":\"must-not-run-after-cancel\"}],\"edges\":[{\"from\":\"start\",\"to\":\"human\"},{\"from\":\"human\",\"to\":\"done\"}]}"
                 : "{\"entry\":\"start\",\"nodes\":[{\"id\":\"start\",\"type\":\"start\"},{\"id\":\"done\",\"type\":\"output\",\"message\":\"registered-ready\"},{\"id\":\"end\",\"type\":\"end\"}],\"edges\":[{\"from\":\"start\",\"to\":\"done\"},{\"from\":\"done\",\"to\":\"end\"}]}";
+        install(offset, definition);
+    }
+
+    private static void install(int offset, String definition) throws Exception {
         try (var connection = DriverManager.getConnection(DATABASE.getJdbcUrl(), DATABASE.getUsername(), DATABASE.getPassword())) {
             try (var statement = connection.prepareStatement("INSERT INTO nw_capability_definitions(id,tenant_id,capability_type,capability_key,name,trust_level,status,created_at,updated_at) VALUES(?,1,'WORKFLOW',?,'Workflow','TENANT','PUBLISHED',now(),now())")) {
                 statement.setLong(1,50 + offset); statement.setString(2,"typed-workflow-" + offset); statement.executeUpdate();
