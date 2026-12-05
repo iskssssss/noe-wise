@@ -79,7 +79,7 @@ const parameterJsonEdited = ref(false)
 const formRequiresJson = ref(false)
 const testForm = ref<FormInstance>()
 const inputError = ref<{ field: string; message: string }>()
-const config = reactive<Record<string, unknown>>({}),
+const configOverrides = reactive<Record<string, unknown>>({}),
   selections = reactive<Record<string, string>>({})
 const invalidatedSlots = reactive<Record<string, boolean>>({})
 const budget = ref<WorkflowTestBudget>(),
@@ -113,7 +113,7 @@ interface FormSnapshot {
 }
 const formDrafts = new Map<string, string>()
 const formBaselines = new Map<string, FormSnapshot>()
-const cachedForms = new Map<string, string>()
+const dirtyCachedForms = new Set<string>()
 let submittedForm: { requestId: string; key: string; snapshot: FormSnapshot } | undefined
 let currentForm = ''
 let optionsKey = ''
@@ -244,6 +244,14 @@ const statusLabels: Record<string, string> = {
 }
 const configFields = computed(() =>
   options.value ? workflowConfigFields(JSON.stringify(options.value.configSchema ?? [])) : []
+)
+const config = computed(() =>
+  Object.fromEntries(
+    configFields.value.map(({ key, default: defaultValue }) => {
+      const override = configOverrides[key]
+      return [key, Object.hasOwn(configOverrides, key) ? override : defaultValue]
+    })
+  )
 )
 interface InputField {
   key: string
@@ -432,31 +440,39 @@ function snapshotForm(): FormSnapshot {
     JSON.stringify({
       userInput: userInput.value,
       parameters: inputs,
-      config,
+      config: configOverrides,
       selections,
       budget: budget.value
     })
   ) as FormSnapshot
 }
+function currentFormDirty() {
+  const baseline = formBaselines.get(currentForm)
+  if (!baseline) return false
+  const fingerprint = (snapshot: FormSnapshot) =>
+    formFingerprint({
+      ...snapshot,
+      config: options.value
+        ? Object.fromEntries(
+            configFields.value.map(({ key, default: defaultValue }) => [
+              key,
+              (Object.hasOwn(snapshot.config, key) ? snapshot.config[key] : undefined) ??
+                defaultValue
+            ])
+          )
+        : snapshot.config
+    })
+  return fingerprint(snapshotForm()) !== fingerprint(baseline)
+}
 function formDirty() {
-  if (
-    currentForm &&
-    formBaselines.has(currentForm) &&
-    formFingerprint(snapshotForm()) !== formFingerprint(formBaselines.get(currentForm)!)
-  )
-    return true
-  return [...cachedForms].some(
-    ([key, value]) =>
-      key !== currentForm &&
-      formBaselines.has(key) &&
-      value !== formFingerprint(formBaselines.get(key)!)
-  )
+  return currentFormDirty() || [...dirtyCachedForms].some((key) => key !== currentForm)
 }
 function activateForm() {
   const key = JSON.stringify([props.workflowId, sourceChoice.value])
   if (key === currentForm) return
-  if (currentForm) cachedForms.set(currentForm, formFingerprint(snapshotForm()))
-  if (currentForm)
+  if (currentForm) {
+    if (currentFormDirty()) dirtyCachedForms.add(currentForm)
+    else dirtyCachedForms.delete(currentForm)
     formDrafts.set(
       currentForm,
       JSON.stringify({
@@ -466,7 +482,7 @@ function activateForm() {
         unsetParameters: Object.keys(parameters).filter((key) => parameters[key] === undefined),
         parameterJson: parameterJson.value,
         parameterJsonEdited: parameterJsonEdited.value,
-        config,
+        config: configOverrides,
         selections,
         invalidatedSlots,
         budget: budget.value,
@@ -474,8 +490,9 @@ function activateForm() {
         requiresJson: formRequiresJson.value
       })
     )
+  }
   currentForm = key
-  for (const map of [parameters, config, selections, invalidatedSlots])
+  for (const map of [parameters, configOverrides, selections, invalidatedSlots])
     Object.keys(map).forEach((key) => delete map[key])
   const value = formDrafts.get(key)
   const draft = value
@@ -498,7 +515,7 @@ function activateForm() {
   userInputEdited.value = draft?.edited ?? false
   Object.assign(parameters, draft?.parameters)
   for (const key of draft?.unsetParameters ?? []) parameters[key] = undefined
-  Object.assign(config, draft?.config)
+  Object.assign(configOverrides, draft?.config)
   Object.assign(selections, draft?.selections)
   Object.assign(invalidatedSlots, draft?.invalidatedSlots)
   parameterJson.value = draft?.parameterJson ?? '{}'
@@ -598,7 +615,7 @@ watch(
   [
     userInput,
     parameters,
-    config,
+    configOverrides,
     parameterJson,
     useJson,
     sourceKey,
@@ -654,10 +671,11 @@ async function readOptions() {
       budget.value = { ...value.budget.recommended }
       if (baseline) baseline.budget = { ...value.budget.recommended }
     }
-    for (const field of configFields.value)
-      if (!Object.hasOwn(config, field.key) && field.default !== undefined) {
-        config[field.key] = field.default
-        if (baseline) baseline.config[field.key] = field.default
+    const configKeys = new Set(configFields.value.map((field) => field.key))
+    for (const key of Object.keys(configOverrides))
+      if (!configKeys.has(key)) {
+        delete configOverrides[key]
+        if (baseline) delete baseline.config[key]
       }
     for (const [key, raw] of Object.entries(value.inputSchema.properties ?? {})) {
       if (key === 'user_input') {
@@ -730,6 +748,7 @@ function applyReceipt(value: WorkflowTestReceipt) {
   receipt.value = value
   if (submittedForm?.requestId === value.requestId) {
     formBaselines.set(submittedForm.key, submittedForm.snapshot)
+    dirtyCachedForms.delete(submittedForm.key)
     submittedForm = undefined
   }
   persist({
@@ -995,7 +1014,9 @@ function buildTestInput() {
   })
   let installationConfig: Record<string, unknown>
   try {
-    installationConfig = workflowInstallationConfig(configFields.value, config, { fromForm: true })
+    installationConfig = workflowInstallationConfig(configFields.value, config.value, {
+      fromForm: true
+    })
   } catch (reason) {
     return rejectInput('config', errorText(reason, '无法读取测试安装参数'))
   }
@@ -1678,7 +1699,7 @@ watch(
       if (formOwner && owner !== formOwner) {
         formDrafts.clear()
         formBaselines.clear()
-        cachedForms.clear()
+        dirtyCachedForms.clear()
         currentForm = ''
       }
       formOwner = owner
@@ -1995,7 +2016,7 @@ onBeforeUnmount(() => {
                 <ElSelect
                   v-if="field.type === 'boolean' || field.type === 'enum'"
                   :model-value="selectValue(config[field.key])"
-                  @update:model-value="config[field.key] = $event"
+                  @update:model-value="configOverrides[field.key] = $event ?? null"
                   :aria-label="'安装参数 ' + (field.label || field.key)"
                   clearable
                   :value-on-clear="() => undefined"
@@ -2014,14 +2035,14 @@ onBeforeUnmount(() => {
                   :model-value="textValue(config[field.key])"
                   inputmode="decimal"
                   :aria-label="'安装参数 ' + (field.label || field.key)"
-                  @update:model-value="config[field.key] = $event"
+                  @update:model-value="configOverrides[field.key] = $event"
                 />
                 <ElInput
                   v-else
                   :model-value="textValue(config[field.key])"
                   :type="field.type === 'textarea' ? 'textarea' : 'text'"
                   :aria-label="'安装参数 ' + (field.label || field.key)"
-                  @update:model-value="config[field.key] = $event"
+                  @update:model-value="configOverrides[field.key] = $event"
                 />
               </ElFormItem>
             </section>

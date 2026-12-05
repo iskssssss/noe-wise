@@ -1138,6 +1138,62 @@ describe('真实Workflow测试面板边界', () => {
     await expectCleanLeave()
   })
 
+  it('重新打开新草稿修订时更新继承值，保留与旧默认值相同的覆盖及显式空文本', async () => {
+    mocks.options.mockImplementation(async (_workflow, source: WorkflowTestSource) => {
+      const value = options(source)
+      const revised = source.kind === 'draft' && source.draftRevision === 8
+      value.configSchema = [
+        { key: 'threshold', type: 'number', label: '继承金额', default: revised ? 1000 : 500 },
+        { key: 'override', type: 'number', label: '覆盖金额', default: revised ? 900 : 500 },
+        { key: 'note', type: 'string', label: '备注', default: revised ? '新备注' : '旧备注' },
+        { key: 'flag', type: 'boolean', label: '布尔覆盖', default: true },
+        { key: 'cleared', type: 'boolean', label: '清除选择', default: revised },
+        {
+          key: 'optional',
+          type: 'string',
+          label: '旧默认',
+          ...(revised ? {} : { default: '旧值' })
+        }
+      ]
+      return value
+    })
+    mocks.create.mockImplementation(async (input) =>
+      receipt({ source: options(input.source).source })
+    )
+    const wrapper = render()
+    await flushPromises()
+    const input = (label: string) =>
+      dom().get<HTMLInputElement>(`input[aria-label="安装参数 ${label}"]`)
+    expect(input('继承金额').element.value).toBe('500')
+    await input('覆盖金额').setValue('600')
+    await input('覆盖金额').setValue('500')
+    await input('备注').setValue('')
+    select(wrapper, '安装参数 布尔覆盖').vm.$emit('update:modelValue', false)
+    select(wrapper, '安装参数 清除选择').vm.$emit('update:modelValue', undefined)
+    select(wrapper, '测试目标').vm.$emit('update:modelValue', 'pub:1')
+    await flushPromises()
+    select(wrapper, '测试目标').vm.$emit('update:modelValue', 'draft')
+    await flushPromises()
+    await wrapper.setProps({ modelValue: false })
+    await wrapper.setProps({ draftRevision: 8, modelValue: true })
+    await flushPromises()
+
+    expect(input('继承金额').element.value).toBe('1000')
+    expect(input('覆盖金额').element.value).toBe('500')
+    expect(input('备注').element.value).toBe('')
+    expect(input('旧默认').element.value).toBe('')
+    expect(select(wrapper, '安装参数 布尔覆盖').props('modelValue')).toBe(false)
+    expect(select(wrapper, '安装参数 清除选择').props('modelValue')).toBeUndefined()
+    await dom().get('form').trigger('submit')
+    await flushPromises()
+    expect(mocks.create).toHaveBeenCalledOnce()
+    expect(mocks.create.mock.calls[0]![0]).toMatchObject({
+      source: { kind: 'draft', draftRevision: 8 },
+      config: { threshold: 1000, override: 500, note: '', flag: false, cleared: true }
+    })
+    expect(mocks.create.mock.calls[0]![0].config).not.toHaveProperty('optional')
+  })
+
   it.each([false, true])(
     '明确创建回执仅清理已提交来源，其他来源草稿保留=%s',
     async (otherDraft) => {
@@ -1460,6 +1516,42 @@ describe('真实Workflow测试面板边界', () => {
       userInput: '确定的测试消息'
     })
     expect(mocks.submit).toHaveBeenCalledOnce()
+  })
+  it('保存并测试遇到新安装默认值时展示新值并等待再次启动', async () => {
+    const saveDraft = vi.fn(async () => {
+      await wrapper.setProps({ draftRevision: 8, dirty: false })
+      return 8
+    })
+    mocks.options.mockImplementation(async (_workflow, source: WorkflowTestSource) => {
+      const value = options(source)
+      value.configSchema = [
+        {
+          key: 'threshold',
+          type: 'number',
+          label: '复核金额',
+          default: source.kind === 'draft' && source.draftRevision === 8 ? 1000 : 500
+        }
+      ]
+      return value
+    })
+    mocks.create.mockImplementation(async (input) =>
+      receipt({ source: options(input.source).source })
+    )
+    const wrapper = render({ dirty: true, saveDraft, identityVersion: 1 })
+    await flushPromises()
+    await button(wrapper, '保存并测试').trigger('click')
+    await flushPromises()
+    expect(saveDraft).toHaveBeenCalledOnce()
+    expect(mocks.create).not.toHaveBeenCalled()
+    expect(dom().text()).toContain('保存后的测试选项已变化')
+    expect(dom().get<HTMLInputElement>('input[aria-label="安装参数 复核金额"]').element.value).toBe(
+      '1000'
+    )
+
+    await button(wrapper, '创建并测试').trigger('click')
+    await flushPromises()
+    expect(mocks.create).toHaveBeenCalledOnce()
+    expect(mocks.create.mock.calls[0]![0].config).toEqual({ threshold: 1000 })
   })
   it('读取选项发现源草稿过时后引导读取最新草稿，不重复请求旧修订', async () => {
     mocks.options.mockRejectedValueOnce(
