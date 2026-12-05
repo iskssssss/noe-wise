@@ -290,7 +290,7 @@
             >保存时停用团队</ElCheckbox
           >
           <FieldTip :id="formTipId + '-stop'"
-            >停用后不能发起新执行，已有会话和历史记录保留。</FieldTip
+            >可以沿用原成员和主智能体直接停用。停用后不能发起新执行，已有会话和历史记录保留。</FieldTip
           >
         </ElFormItem></ElForm
       ><template #footer
@@ -304,10 +304,7 @@
           type="primary"
           :loading="busy"
           :disabled="
-            writeLocked ||
-            !members.length ||
-            !form.primary_agent_id ||
-            (!stoppingTeam && !!incompatibleMembers.length)
+            writeLocked || !members.length || !form.primary_agent_id || memberConflictBlocksSave
           "
           @click="save"
           >{{ stoppingTeam ? '保存并停用' : '保存' }}</ElButton
@@ -579,6 +576,17 @@ const incompatibleMembers = computed(() => {
       id !== form.primary_agent_id && (!config.enabled || !config.target_agent_ids.includes(id))
   )
 })
+const memberConflictBlocksSave = computed(() => {
+  if (!incompatibleMembers.value.length) return false
+  const original = editing.value
+  return !(
+    stoppingTeam.value &&
+    original &&
+    form.primary_agent_id === original.primary_agent_id &&
+    members.value.length === original.members.length &&
+    original.members.every((member, index) => member.agent_id === members.value[index])
+  )
+})
 const collaborationHint = computed(() => {
   const primary = primaryAgent.value
   if (!form.primary_agent_id) return '选择主智能体后可查看它已发布的协作范围。'
@@ -816,7 +824,7 @@ async function restoreLogin() {
   })
 }
 async function save() {
-  if (writeLocked.value || (!stoppingTeam.value && incompatibleMembers.value.length)) return
+  if (writeLocked.value || memberConflictBlocksSave.value) return
   const identity = pageIdentity.value,
     subject = owner.value
   await run(async () => {

@@ -1114,6 +1114,47 @@ describe('团队保存与启停状态', () => {
     expect(drawer.props('modelValue')).toBe(false)
   })
 
+  it('委派已撤回时可沿用原成员停用，修改后的冲突配置仍不可保存', async () => {
+    mocks.agents.mockResolvedValue({
+      items: team.members.map((member) => ({
+        id: member.agent_id,
+        name: member.name,
+        status: 'published',
+        delegation_config: { enabled: false, target_agent_ids: [] }
+      })),
+      total: 2
+    })
+    mocks.update.mockResolvedValue({ ...team, revision: 5, status: 'disabled' })
+    await open()
+    await click('编辑')
+    const drawer = wrapper.findComponent(ElDrawer)
+    expect(button('保存').props('disabled')).toBe(true)
+    drawer.findComponent(ElCheckbox).vm.$emit('update:modelValue', true)
+    await flushPromises()
+    expect(button('保存并停用').props('disabled')).toBe(false)
+
+    const primary = drawer.findAllComponents(ElSelect)[1]!
+    primary.vm.$emit('update:modelValue', 'agent-2')
+    await flushPromises()
+    expect(button('保存并停用').props('disabled')).toBe(true)
+    await click('保存并停用')
+    expect(mocks.saveWithReceipt).not.toHaveBeenCalled()
+
+    primary.vm.$emit('update:modelValue', 'agent-1')
+    await drawer.findAllComponents(ElInput)[1]!.setValue('停用说明')
+    await click('保存并停用')
+    expect(mocks.update).toHaveBeenCalledExactlyOnceWith(
+      team.id,
+      expect.objectContaining({
+        status: 'disabled',
+        revision: team.revision,
+        primary_agent_id: team.primary_agent_id,
+        description: '停用说明',
+        members: team.members.map(({ agent_id }) => ({ agent_id }))
+      })
+    )
+  })
+
   it('停用团队通过当前配置的组合发布重新启用，取消不写入', async () => {
     mocks.list.mockResolvedValueOnce([{ ...team, status: 'disabled' }])
     mocks.saveAndPublish.mockImplementation(async (request_id: string) => ({

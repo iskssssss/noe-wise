@@ -15,10 +15,16 @@ import com.skillforge.core.agent.model.AgentDO;
 import com.skillforge.core.capability.CapabilityCatalogService;
 import com.skillforge.core.model.PlatformModelCatalogService;
 import com.skillforge.core.model.PlatformModelConfig;
+import com.skillforge.core.shared.exception.ApiException;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
+import org.springframework.http.HttpStatus;
 
 
 
@@ -114,6 +120,74 @@ class TeamServiceProfilesTest {
         verifyNoInteractions(agents, mounts, catalog, models, publications, resolver);
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"draft", "published"})
+    void saveDisablesTeamAndPreservesStoredMemberProfiles(String previousStatus) throws Exception {
+        var previous = teamWithTwoMembers(previousStatus);
+        when(mapper.definition(7L, "team", true)).thenReturn(List.of(json.writeValueAsString(previous)));
+        var request = new TeamDefinition("team", "新团队名", "停止业务接入", "disabled", previous.revision(),
+                List.of(new TeamDefinition.Member("11", "客户端版本", "客户端名称", "客户端人设", List.of()),
+                        new TeamDefinition.Member("12", "", "", "", List.of())), "11");
+
+        var result = service.save("7", "team", request);
+
+        var expected = new TeamDefinition("team", "新团队名", "停止业务接入", "disabled", 5,
+                previous.members(), previous.primaryAgentId());
+        assertEquals(expected, result);
+        var payload = ArgumentCaptor.forClass(String.class);
+        verify(mapper).definition(7L, "team", true);
+        verify(mapper).updateDraft(eq(5L), eq("disabled"), payload.capture(), eq(7L), eq("team"));
+        assertEquals(expected, json.readValue(payload.getValue(), TeamDefinition.class));
+        verifyNoMoreInteractions(mapper);
+        verifyNoInteractions(agents, mounts, catalog, models, publications, resolver);
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+        "published, published, '11,12', 11, 12",
+        "published, disabled, '11,13', 11, 13",
+        "published, disabled, '12,11', 11, 12",
+        "published, disabled, '11,12', 12, 12",
+        "disabled, disabled, '11,12', 11, 12"
+    })
+    void ordinaryOrChangedTeamSaveStillRequiresCurrentMemberAccess(
+            String previousStatus, String requestedStatus, String memberIds, String primary, long unavailable)
+            throws Exception {
+        var previous = teamWithTwoMembers(previousStatus);
+        when(mapper.definition(7L, "team", true)).thenReturn(List.of(json.writeValueAsString(previous)));
+        var available = agent();
+        when(agents.selectById(11L)).thenReturn(available);
+        when(publications.requirePublished(7L, 11L)).thenReturn(publication(available));
+        when(catalog.publishedVersions(any(), anyList())).thenReturn(List.of());
+        var members = Arrays.stream(memberIds.split(","))
+                .map(id -> new TeamDefinition.Member(id, "", "", "", List.of()))
+                .toList();
+        var request = new TeamDefinition("team", "新团队名", "资料修改", requestedStatus,
+                previous.revision(), members, primary);
+
+        var failure = assertThrows(ApiException.class, () -> service.save("7", "team", request));
+
+        assertEquals(HttpStatus.UNPROCESSABLE_ENTITY, failure.getStatus());
+        verify(agents).selectById(unavailable);
+        verify(mapper).definition(7L, "team", true);
+        verifyNoMoreInteractions(mapper);
+    }
+
+    @Test
+    void saveRejectsStaleDisableBeforeResolvingMembersOrWriting() throws Exception {
+        var previous = teamWithTwoMembers("published");
+        when(mapper.definition(7L, "team", true)).thenReturn(List.of(json.writeValueAsString(previous)));
+        var request = new TeamDefinition("team", "并行编辑", "停止业务接入", "disabled",
+                previous.revision() - 1, previous.members(), previous.primaryAgentId());
+
+        var failure = assertThrows(ApiException.class, () -> service.save("7", "team", request));
+
+        assertEquals(HttpStatus.CONFLICT, failure.getStatus());
+        verify(mapper).definition(7L, "team", true);
+        verifyNoMoreInteractions(mapper);
+        verifyNoInteractions(agents, mounts, catalog, models, publications, resolver);
+    }
+
     @Test
     void historyReadsTheSelectedPublicPublicationWithoutResolvingDraftOrExecutionConfig() throws Exception {
         var publication = new TeamDefinition("team", "已发布团队", "", "published", 4,
@@ -168,6 +242,12 @@ class TeamServiceProfilesTest {
         return new TeamDefinition("team", "团队", "", "draft", 1,
                 List.of(new TeamDefinition.Member("11", "forged", "伪造", "伪造",
                         List.of(new TeamDefinition.CapabilitySummary("TOOL", "伪造", "伪造")))), "11");
+    }
+    private TeamDefinition teamWithTwoMembers(String status) {
+        return new TeamDefinition("team", "原团队", "原说明", status, 4,
+                List.of(new TeamDefinition.Member("11", "v1", "服务端主成员", "原主成员人设",
+                                List.of(new TeamDefinition.CapabilitySummary("TOOL", "原工具", "原工具说明"))),
+                        new TeamDefinition.Member("12", "v2", "服务端成员", "原成员人设", List.of())), "11");
     }
     private AgentDO agent() {
         var agent = new AgentDO(); agent.setId(11L); agent.setTenantId(7L); agent.setStatus("published");

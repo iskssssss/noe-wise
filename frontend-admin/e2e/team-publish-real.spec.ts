@@ -38,7 +38,14 @@ test('团队保存并发布后预选试用，未发送消息', async ({ page }) 
     join(required('E2E_ARTIFACT_DIR'), 'team-publish-receipt.json'),
     JSON.stringify(envelope)
   )
-  await expect(page.getByText(/团队“浏览器协作团队”已发布，修订/)).toBeVisible()
+  await expect(
+    page.getByText(
+      `发布回执：团队“浏览器协作团队”发布成功，修订 ${envelope.data.team.revision}。`,
+      {
+        exact: true
+      }
+    )
+  ).toBeVisible()
   await page.getByRole('button', { name: '试用当前发布版本' }).click()
   await expect(page).toHaveURL(/\/admin\/chat\?team_id=/)
   await expect(

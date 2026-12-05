@@ -163,7 +163,7 @@ public class TeamService implements com.skillforge.core.chat.ChatTeamGateway {
     }
 
     /**
-     * 校验成员后保存团队草稿。
+     * 保存团队草稿；沿用原成员配置的停用不依赖成员当前发布。
      * <p>业务校验与存储异常向调用方传播；诊断日志不记录输入正文和返回内容。
      * 入口使用已认证调用或持久化执行事实的租户，完成或异常时恢复线程上下文。
      * @param tenant 已授权租户标识
@@ -183,16 +183,23 @@ public class TeamService implements com.skillforge.core.chat.ChatTeamGateway {
             TenantContext.setTenantId(databaseTenant);
             long revision = 1;
             String state = "draft";
+            TeamDefinition previous = null;
             if (id != null) {
-                TeamDefinition previous = require(tenant, id, true);
+                previous = require(tenant, id, true);
                 if (request.revision() != previous.revision()) throw new ApiException(HttpStatus.CONFLICT, "团队配置已更新，请刷新后再保存");
                 revision = previous.revision() + 1;
                 state = "disabled".equals(request.status()) ? "disabled" : previous.status();
             } else id = UUID.randomUUID().toString();
+            boolean keepsMembersWhileDisabling = previous != null
+                    && "disabled".equals(state) && !"disabled".equals(previous.status())
+                    && previous.primaryAgentId().equals(request.primaryAgentId())
+                    && previous.members().stream().map(TeamDefinition.Member::agentId).toList()
+                            .equals(request.members().stream().map(TeamDefinition.Member::agentId).toList());
+            var members = keepsMembersWhileDisabling ? previous.members() : request.members().stream()
+                    .map(member -> profiles.member(requireAgent(tenant, member.agentId(), false), "")).toList();
             TeamDefinition definition = new TeamDefinition(id, request.name(), request.description(), state,
-                    revision, request.members().stream().map(member -> profiles.member(
-                            requireAgent(tenant, member.agentId(), false), "")).toList(), request.primaryAgentId());
-            requireDelegationScope(tenant, definition);
+                    revision, members, request.primaryAgentId());
+            if (!keepsMembersWhileDisabling) requireDelegationScope(tenant, definition);
             if (revision == 1) mapper.insertDraft(Long.parseLong(tenant), id, revision, state, write(definition));
             else mapper.updateDraft(revision, state, write(definition), Long.parseLong(tenant), id);
             return definition;
