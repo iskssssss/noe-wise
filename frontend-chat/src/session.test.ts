@@ -236,6 +236,7 @@ describe('未知过程后的权威Run状态', () => {
 })
 beforeEach(() => {
   localStorage.clear()
+  sessionStorage.clear()
   agentCatalog = [{ id: 'agent', name: '助手', is_default: true }]
   teamCatalog = []
   posts = []
@@ -2820,6 +2821,108 @@ describe('独立会话交互状态', () => {
     expect(state.cancelRetrying.value).toBe(false)
     expect(state.cancelling.value).toBe(false)
     expect(posts).toHaveLength(1)
+  })
+  it.each(['running', 'cancelled'])(
+    '重新打开会话时只读核对未知取消的原 Run：%s',
+    async (restoredStatus) => {
+      await connect()
+      state.draft.value = '原请求'
+      await state.submit()
+      const originalFetch = globalThis.fetch
+      const cancelBodies: unknown[] = []
+      const statusTargets: string[][] = []
+      let status = 'running'
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (input: URL, init: RequestInit = {}) => {
+          const url = new URL(input)
+          if (url.pathname === '/api/v1/chat/runs/status') {
+            statusTargets.push([
+              url.searchParams.get('session_id')!,
+              url.searchParams.get('run_id')!
+            ])
+            return response({ status })
+          }
+          if (url.pathname !== '/api/v1/chat/runs/cancel') return originalFetch(input, init)
+          cancelBodies.push(JSON.parse(String(init.body)))
+          if (cancelBodies.length === 1) throw new TypeError('响应未知')
+          return response({ status: 'cancelled' })
+        })
+      )
+      await state.cancel()
+      await flushPromises()
+      expect(state.cancelUnconfirmed.value).toBe(true)
+      state.disconnect()
+      await connect()
+      statusTargets.length = 0
+
+      await state.openSession('other-session')
+      expect(state.cancelUnconfirmed.value).toBe(false)
+      expect(statusTargets).toEqual([])
+
+      status = restoredStatus
+      await state.openSession('s')
+      expect(statusTargets).toEqual([['s', 'run']])
+      const cancel = { session_id: 's', run_id: 'run' }
+      expect(cancelBodies).toEqual([cancel])
+      expect(state.cancelUnconfirmed.value).toBe(restoredStatus === 'running')
+      expect(state.runStates.run).toBe(restoredStatus)
+      await state.retryCancel()
+      expect(cancelBodies).toEqual(restoredStatus === 'running' ? [cancel, cancel] : [cancel])
+
+      await state.openSession('s')
+      expect(statusTargets).toEqual([['s', 'run']])
+      expect(state.cancelUnconfirmed.value).toBe(false)
+      expect(posts).toHaveLength(1)
+    }
+  )
+  it('恢复取消的状态读取尚未返回时，会话仍能从新历史收敛原 Run', async () => {
+    await connect()
+    state.draft.value = '原请求'
+    await state.submit()
+    const originalFetch = globalThis.fetch
+    const sendCancel = vi.fn(async () => {
+      throw new TypeError('响应未知')
+    })
+    const events = vi.fn()
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: URL, init: RequestInit = {}) => {
+        const path = new URL(input).pathname
+        if (path === '/api/v1/chat/runs/cancel') return sendCancel()
+        if (path === '/api/v1/chat/events') events()
+        return originalFetch(input, init)
+      })
+    )
+    await state.cancel()
+    state.disconnect()
+    await connect()
+    let finishStatus!: (value: Response) => void
+    statusLoad = () => new Promise<Response>((resolve) => (finishStatus = resolve))
+    events.mockClear()
+    const opening = state.openSession('s')
+    await flushPromises()
+    expect(events).toHaveBeenCalledOnce()
+    expect(state.loading.value).toBe(false)
+    expect(state.cancelUnconfirmed.value).toBe(true)
+    await opening
+
+    historyLoad = async (id) =>
+      response({
+        ...emptyHistory(),
+        session_id: id,
+        activities: [
+          { node_type: 'agent_runtime', status: 'cancelled', render: { root_run_id: 'run' } }
+        ]
+      })
+    await state.reconnect()
+    finishStatus(response({ status: 'running' }))
+    await flushPromises()
+    expect(state.runStates.run).toBe('cancelled')
+    expect(state.cancelUnconfirmed.value).toBe(false)
+    expect(state.cancelling.value).toBe(false)
+    await state.retryCancel()
+    expect(sendCancel).toHaveBeenCalledOnce()
   })
   it('未知取消后的明确权限拒绝不能抹去原未知', async () => {
     await connect()

@@ -148,6 +148,16 @@ export function useConversation() {
   >()
   let pastedTextOrdinal = 0
   const cancellingRun = ref('')
+  const cancelRecoveryKey = () =>
+    `skillforge.chat.cancel:${JSON.stringify([client.value?.base, clientRef.value, userId.value, sessionId.value])}`
+  function saveCancelRecovery(run: string | null) {
+    try {
+      if (run) sessionStorage.setItem(cancelRecoveryKey(), run)
+      else sessionStorage.removeItem(cancelRecoveryKey())
+    } catch {
+      // 浏览器禁止标签页存储时，仍保留当前页面内的取消观察。
+    }
+  }
   const pendingInput = shallowRef<ChatInput>()
   const supplementDraft = ref(''),
     inputMode = ref<'message' | 'supplement'>('message'),
@@ -832,6 +842,7 @@ export function useConversation() {
         (item) => item.execution_id !== run
       )
       if (cancellingRun.value === run) {
+        saveCancelRecovery(null)
         if (cancelPoll) clearTimeout(cancelPoll)
         cancelPoll = undefined
         cancelling.value = false
@@ -1156,9 +1167,13 @@ export function useConversation() {
     for (const activity of value.activities ?? []) {
       const run = activity.render?.root_run_id
       if (activity.node_type === 'agent_runtime' && run && !isMemberRun(run) && activity.status) {
-        runStates[run] = activity.status
-        runId.value = run
-        runStatus.value = activity.status
+        if (run === cancellingRun.value && runIsTerminal(activity.status))
+          rememberRun(run, activity.status)
+        else {
+          runStates[run] = activity.status
+          runId.value = run
+          runStatus.value = activity.status
+        }
       }
     }
     for (const item of history.value.processes)
@@ -1227,7 +1242,26 @@ export function useConversation() {
     applyHistory(value, merge && historyLoaded)
     historyLoaded = true
     historyReadFailed.value = false
-    for (const run of Object.keys(runStates).filter((key) => !runIsTerminal(runStates[key]!))) {
+    let recoveringCancel = ''
+    if (!cancellingRun.value) {
+      try {
+        recoveringCancel = sessionStorage.getItem(cancelRecoveryKey()) ?? ''
+      } catch {
+        // 浏览器禁止标签页存储时，继续正常读取会话。
+      }
+      if (recoveringCancel) {
+        if (runIsTerminal(runStates[recoveringCancel] ?? '')) saveCancelRecovery(null)
+        else {
+          cancelling.value = true
+          cancellingRun.value = recoveringCancel
+          cancelUnconfirmed.value = true
+          void observeCancellation()
+        }
+      }
+    }
+    for (const run of Object.keys(runStates).filter(
+      (key) => key !== recoveringCancel && !runIsTerminal(runStates[key]!)
+    )) {
       try {
         const state = await api.json<{ status: string }>(
           `/chat/runs/status?${query({ session_id: id, run_id: run })}`,
@@ -1527,6 +1561,39 @@ export function useConversation() {
       if (version === selection) loading.value = false
     }
   }
+  function observeCancellation(wait = 0) {
+    const api = client.value!,
+      id = sessionId.value,
+      run = cancellingRun.value,
+      version = selection,
+      observation = cancelObservation,
+      signal = sessionAbort.signal
+    const current = () =>
+      version === selection &&
+      observation === cancelObservation &&
+      !runIsTerminal(runStates[run] ?? '')
+    const poll = async () => {
+      if (!current()) return
+      try {
+        const result = await api.json<{ status: string }>(
+          `/chat/runs/status?${query({ session_id: id, run_id: run })}`,
+          'GET',
+          undefined,
+          signal
+        )
+        if (!current()) return
+        rememberRun(run, result.status)
+        if (current()) cancelPoll = setTimeout(() => void poll(), 1500)
+      } catch (cause) {
+        if (current()) {
+          fail(cause)
+          cancelPoll = setTimeout(() => void poll(), 5000)
+        }
+      }
+    }
+    if (wait) cancelPoll = setTimeout(() => void poll(), wait)
+    else return poll()
+  }
   async function cancel(targetRun?: string, retry = false) {
     const api = client.value,
       id = sessionId.value,
@@ -1553,40 +1620,8 @@ export function useConversation() {
     const observation = ++cancelObservation
     cancelling.value = true
     cancellingRun.value = run
+    saveCancelRecovery(run)
     error.value = ''
-    const poll = async () => {
-      if (
-        version !== selection ||
-        observation !== cancelObservation ||
-        runIsTerminal(runStates[run] ?? '')
-      )
-        return
-      try {
-        const result = await api.json<{ status: string }>(
-          `/chat/runs/status?${query({ session_id: id, run_id: run })}`,
-          'GET',
-          undefined,
-          sessionAbort.signal
-        )
-        if (
-          version !== selection ||
-          observation !== cancelObservation ||
-          runIsTerminal(runStates[run] ?? '')
-        )
-          return
-        rememberRun(run, result.status)
-        if (!runIsTerminal(runStates[run] ?? '')) cancelPoll = setTimeout(() => void poll(), 1500)
-      } catch (cause) {
-        if (
-          version === selection &&
-          observation === cancelObservation &&
-          !runIsTerminal(runStates[run] ?? '')
-        ) {
-          fail(cause)
-          cancelPoll = setTimeout(() => void poll(), 5000)
-        }
-      }
-    }
     try {
       const result = await api.json<{ status: string }>(
         '/chat/runs/cancel',
@@ -1601,8 +1636,9 @@ export function useConversation() {
       )
         return
       cancelUnconfirmed.value = false
+      saveCancelRecovery(null)
       rememberRun(run, result.status)
-      if (!runIsTerminal(runStates[run] ?? '')) cancelPoll = setTimeout(() => void poll(), 1000)
+      if (!runIsTerminal(runStates[run] ?? '')) observeCancellation(1000)
     } catch (cause) {
       if (
         version === selection &&
@@ -1615,13 +1651,14 @@ export function useConversation() {
           cause.status === 403 &&
           cause.code === 'foundation.permission.denied'
         ) {
+          saveCancelRecovery(null)
           cancelling.value = false
           cancellingRun.value = ''
           error.value = '取消请求未获授权，运行状态以实际结果为准。'
           return
         }
         cancelUnconfirmed.value = true
-        void poll()
+        void observeCancellation()
       }
     } finally {
       if (version === selection && observation === cancelObservation) cancelRetrying.value = false
