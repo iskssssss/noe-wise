@@ -1,6 +1,14 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { mount, flushPromises, type VueWrapper } from '@vue/test-utils'
-import { ElFormItem, ElInput, ElMessageBox, ElSelect, ElTabs } from 'element-plus'
+import {
+  ElFormItem,
+  ElInput,
+  ElMessageBox,
+  ElOption,
+  ElSelect,
+  ElSwitch,
+  ElTabs
+} from 'element-plus'
 import { useRoute } from 'vue-router'
 import { HttpClientError } from '@skillforge/shared/utils/http'
 import { message } from '@skillforge/shared/feedback'
@@ -497,6 +505,61 @@ it('配置未变更时不能保存草稿，修改后可保存并在还原后再�
   expect(button('保存草稿').attributes('disabled')).toBeDefined()
   expect(mocks.update).not.toHaveBeenCalled()
 })
+it('停用的委派对象不阻断仅修改角色描述的草稿保存', async () => {
+  const stored = { ...detail(), delegation_config: { enabled: true, target_agent_ids: ['102'] } }
+  const description = '负责复核采购金额'
+  mocks.get.mockResolvedValue(stored)
+  mocks.update.mockImplementationOnce(async (_id, payload) => {
+    const savedDraft = { ...stored, ...payload, has_draft_changes: true }
+    mocks.get.mockResolvedValue(savedDraft)
+    return savedDraft
+  })
+  await render()
+  const targets = wrapper
+    .findAllComponents(ElSelect)
+    .find((item) => item.props('placeholder') === '选择允许委派的智能体')!
+  expect(targets.props('modelValue')).toEqual(['102'])
+  expect(targets.findAllComponents(ElOption)).toHaveLength(0)
+  const roleDescription = () =>
+    wrapper
+      .findAllComponents(ElFormItem)
+      .find((item) => item.props('label') === '角色描述')!
+      .getComponent(ElInput)
+  await roleDescription().get('textarea').setValue(description)
+  await button('保存草稿').trigger('click')
+  await flushPromises()
+
+  expect(mocks.update).toHaveBeenCalledExactlyOnceWith(
+    'agent-1',
+    expect.objectContaining({ role_description: description })
+  )
+  expect(mocks.update.mock.calls[0]![1]).not.toHaveProperty('delegation_config')
+  expect(mocks.get.mock.calls).toEqual([['agent-1'], ['agent-1']])
+  expect(roleDescription().props('modelValue')).toBe(description)
+  expect(targets.props('modelValue')).toEqual(['102'])
+  expect(wrapper.text()).toContain('发布修订 2')
+  expect(mocks.saveAndPublish).not.toHaveBeenCalled()
+  expect(mocks.publishWithReceipt).not.toHaveBeenCalled()
+})
+it('关闭委派仍保存新状态和原有目标', async () => {
+  mocks.get.mockResolvedValue({
+    ...detail(),
+    delegation_config: { enabled: true, target_agent_ids: ['102'] }
+  })
+  await render()
+  const delegation = wrapper
+    .findAllComponents(ElSwitch)
+    .find((item) => item.props('activeText') === '允许委派')!
+  delegation.vm.$emit('update:modelValue', false)
+  await flushPromises()
+  await button('保存草稿').trigger('click')
+  await flushPromises()
+
+  expect(mocks.update).toHaveBeenCalledExactlyOnceWith(
+    'agent-1',
+    expect.objectContaining({ delegation_config: { enabled: false, target_agent_ids: ['102'] } })
+  )
+})
 it.each(['', ' \n '])('空提示词草稿可保存其他配置，发布拒绝保留原发布修订：%j', async (prompt) => {
   const original = detail()
   mocks.update.mockImplementationOnce(async (_id, payload) => {
@@ -782,6 +845,12 @@ it('缺少机构默认模型时提示配置入口并保留草稿', async () => {
   expect(button('保存草稿').attributes('disabled')).toBeUndefined()
 })
 it('本次配置经一次确认和单POST保存并发布，不先PATCH或读取，不包含status', async () => {
+  const delegation = { enabled: true, target_agent_ids: ['102'] }
+  mocks.get.mockResolvedValue({ ...detail(), delegation_config: delegation })
+  vi.mocked(api.agents.list).mockResolvedValueOnce({
+    total: 1,
+    items: [{ ...detail('102'), revision: 2, published_revision_id: 103, template_id: null }]
+  })
   await render()
   expect(button('发布').attributes('disabled')).toBeDefined()
   expect(button('保存并发布')).toBeUndefined()
@@ -795,7 +864,7 @@ it('本次配置经一次确认和单POST保存并发布，不先PATCH或读取�
   const command = mocks.saveAndPublish.mock.calls[0]![0] as AgentSaveAndPublishCommand
   expect(command).toMatchObject({
     agent_id: 'agent-1',
-    payload: { name: '本次配置', config: { extension: '保留' } }
+    payload: { name: '本次配置', config: { extension: '保留' }, delegation_config: delegation }
   })
   expect(command.request_id).toMatch(/^[0-9a-f-]{36}$/)
   expect(command.payload).not.toHaveProperty('status')

@@ -1942,7 +1942,21 @@ async function save() {
     if (!(await validateConfiguration())) return
     if (!form.name.trim()) throw Error('请输入名称')
     const submitted = JSON.stringify(form)
-    await api.agents.update(id.value, currentConfiguration())
+    const { delegation_config, ...configuration } = currentConfiguration()
+    const previous = saved.value
+      ? (JSON.parse(saved.value) as Pick<typeof form, 'delegation_config'>).delegation_config
+      : undefined
+    const delegationChanged =
+      !previous ||
+      delegation_config.enabled !== previous.enabled ||
+      delegation_config.target_agent_ids.length !== previous.target_agent_ids.length ||
+      delegation_config.target_agent_ids.some(
+        (target, index) => target !== previous.target_agent_ids[index]
+      )
+    await api.agents.update(
+      id.value,
+      delegationChanged ? { ...configuration, delegation_config } : configuration
+    )
     saved.value = submitted
     refreshRequired.value = true
     if (agent.value) agent.value.has_draft_changes = true
