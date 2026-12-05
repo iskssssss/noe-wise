@@ -248,11 +248,15 @@ describe('工作流安装只读取声明的依赖', () => {
         descriptor: {}
       }
     ])
-    mocks.deployments
-      .mockResolvedValueOnce([])
-      .mockResolvedValue([
-        { deploymentKey: 'only', toolVersionId: '101', providerType: 'MCP', revision: 3 }
-      ])
+    mocks.deployments.mockResolvedValueOnce([]).mockResolvedValue([
+      {
+        deploymentKey: 'only',
+        toolVersionId: '101',
+        toolDefinitionId: '10',
+        providerType: 'MCP',
+        revision: 3
+      }
+    ])
     await openInstall()
     expect(
       wrapper
@@ -313,7 +317,13 @@ describe('工作流安装只读取声明的依赖', () => {
       }
     ])
     mocks.deployments.mockResolvedValue([
-      { deploymentKey: 'only', toolVersionId: '101', providerType: 'MCP', revision: 3 }
+      {
+        deploymentKey: 'only',
+        toolVersionId: '101',
+        toolDefinitionId: '10',
+        providerType: 'MCP',
+        revision: 3
+      }
     ])
     await openInstall()
     const note = wrapper
@@ -388,7 +398,13 @@ describe('工作流安装只读取声明的依赖', () => {
       }
     ])
     mocks.deployments.mockResolvedValue([
-      { deploymentKey: 'only', toolVersionId: '101', providerType: 'MCP', revision: 3 }
+      {
+        deploymentKey: 'only',
+        toolVersionId: '101',
+        toolDefinitionId: '10',
+        providerType: 'MCP',
+        revision: 3
+      }
     ])
     await openInstall()
     const required = wrapper
@@ -419,6 +435,92 @@ describe('工作流安装只读取声明的依赖', () => {
       agents: []
     })
   })
+  it('使用当前能力版本安装时可选同一工具定义的旧部署', async () => {
+    published({
+      capability_requirements: [
+        {
+          slot: 'tool',
+          label: '查询工具',
+          type: 'tool',
+          capability_id: 'lookup',
+          version_constraint: '2.x'
+        }
+      ]
+    })
+    mocks.requirementOptions.mockResolvedValue([
+      {
+        id: '10',
+        capabilityKey: 'lookup',
+        versionId: '102',
+        versionKey: '2.0.0',
+        versionName: '查询 V2',
+        name: '查询',
+        description: '',
+        skillEstimatedTokens: null
+      }
+    ])
+    mocks.deployments.mockResolvedValue([
+      {
+        deploymentKey: 'original-lookup',
+        toolVersionId: '101',
+        toolDefinitionId: '10',
+        providerType: 'MCP',
+        revision: 3
+      },
+      {
+        deploymentKey: 'recent-lookup',
+        toolVersionId: '102',
+        toolDefinitionId: '10',
+        providerType: 'MCP',
+        revision: 1
+      },
+      {
+        deploymentKey: 'unrelated-tool',
+        toolVersionId: '201',
+        toolDefinitionId: '20',
+        providerType: 'MCP',
+        revision: 1
+      }
+    ])
+
+    await openInstall()
+    const field = wrapper
+      .findAllComponents(ElFormItem)
+      .find((item) => item.props('label') === '查询工具')!
+    const selects = field.findAllComponents(ElSelect)
+    expect(selects[0]!.props('modelValue')).toBe('102')
+    const deployments = selects.find((select) => select.props('placeholder') === '选择工具部署')!
+    expect(deployments.findAllComponents(ElOption).map((item) => item.props('value'))).toEqual([
+      'original-lookup',
+      'recent-lookup'
+    ])
+    deployments.vm.$emit('update:modelValue', 'original-lookup')
+    await flushPromises()
+    await wrapper
+      .findAllComponents(ElButton)
+      .filter((button) => button.text() === '安装')
+      .at(-1)!
+      .trigger('click')
+    await flushPromises()
+    expect(mocks.install).toHaveBeenCalledExactlyOnceWith(
+      'flow',
+      '44',
+      {
+        capabilities: [
+          {
+            slot: 'tool',
+            capability: { type: 'TOOL', capabilityId: '10', versionId: '102' },
+            tool_deployment_id: 'original-lookup',
+            tool_deployment_revision: 3
+          }
+        ],
+        workflows: [],
+        agents: []
+      },
+      {},
+      ''
+    )
+  })
   it('工具有多个实例时保留实例选择并阻止未选择的安装', async () => {
     published({
       capability_requirements: [
@@ -442,6 +544,7 @@ describe('工作流安装只读取声明的依赖', () => {
       ['a', 'b'].map((key) => ({
         deploymentKey: key,
         toolVersionId: '101',
+        toolDefinitionId: '10',
         providerType: 'MCP',
         revision: 1
       }))
@@ -791,7 +894,7 @@ describe('工作流安装只读取声明的依赖', () => {
     expect(picker.props('modelValue')).toBe('101')
   })
 
-  it('混合工具和知识槽保持精确版本、名称和部署匹配', async () => {
+  it('混合工具和知识槽保持精确版本、名称及工具定义匹配', async () => {
     published({
       capability_requirements: [
         {
@@ -851,8 +954,20 @@ describe('工作流安装只读取声明的依赖', () => {
       }
     ])
     mocks.deployments.mockResolvedValue([
-      { deploymentKey: 'old', toolVersionId: '102', providerType: 'MCP', revision: 1 },
-      { deploymentKey: 'current', toolVersionId: '101', providerType: 'MCP', revision: 2 }
+      {
+        deploymentKey: 'unrelated',
+        toolVersionId: '102',
+        toolDefinitionId: '11',
+        providerType: 'MCP',
+        revision: 1
+      },
+      {
+        deploymentKey: 'current',
+        toolVersionId: '101',
+        toolDefinitionId: '10',
+        providerType: 'MCP',
+        revision: 2
+      }
     ])
     mocks.listRevisions.mockResolvedValue({
       items: [{ status: 'published', capability_version_id: '201', revision: 3 }]

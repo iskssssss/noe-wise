@@ -8,6 +8,7 @@ import { listenWorkflowPublished } from '../views/admin/workflowPublicationEvent
 import WorkflowInstallationFields from './builder/WorkflowInstallationFields.vue'
 import {
   defaultInstallationSlots,
+  toolInstallationDeployments,
   toolInstallationVersions
 } from './builder/workflowInstallationDefaults'
 import type { CapabilityRequirementOption } from '@skillforge/shared/capabilities/types'
@@ -552,11 +553,8 @@ async function bindings(): Promise<WorkflowInstallationBindings> {
   for (const slot of slots.value.filter((item) => item.required !== false || item.versionId)) {
     const version = candidates(slot).find((item) => item.id === slot.versionId)
     if (!version) throw Error(`请选择 ${slot.label} 的已发布能力`)
-    const deployment = deployments.value.find(
-      (item) =>
-        item.deploymentKey === slot.deploymentKey &&
-        item.toolVersionId === version.id &&
-        ['MCP', 'PLATFORM'].includes(item.providerType)
+    const deployment = toolInstallationDeployments(version.definitionId, deployments.value).find(
+      (item) => item.deploymentKey === slot.deploymentKey
     )
     if (slot.type === 'tool' && !deployment) throw Error('请选择工具部署')
     let knowledge: number | undefined

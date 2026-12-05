@@ -24,13 +24,23 @@ export function toolInstallationVersions(
     }))
 }
 
-export function uniqueToolDeployment(
-  versionId: string | undefined,
+export function toolInstallationDeployments(
+  definitionId: string | undefined,
   deployments: CapabilityDeployment[]
 ) {
-  const matches = deployments.filter(
-    (item) => item.toolVersionId === versionId && ['MCP', 'PLATFORM'].includes(item.providerType)
+  if (!definitionId) return []
+  return deployments.filter(
+    (item) =>
+      item.toolDefinitionId === definitionId &&
+      (item.providerType === 'MCP' || item.providerType === 'PLATFORM')
   )
+}
+
+export function uniqueToolDeployment(
+  definitionId: string | undefined,
+  deployments: CapabilityDeployment[]
+) {
+  const matches = toolInstallationDeployments(definitionId, deployments)
   return matches.length === 1 ? matches[0]!.deploymentKey : undefined
 }
 
@@ -43,21 +53,18 @@ export function defaultInstallationSlots<
 ): T[] {
   return slots.map((slot) => {
     const versions = candidates(slot)
-    if (
-      slot.versionId &&
-      slot.type === 'tool' &&
-      !slot.deploymentKey &&
-      versions.some((version) => version.id === slot.versionId)
-    ) {
-      const deploymentKey = uniqueToolDeployment(slot.versionId, deployments)
+    if (slot.versionId && slot.type === 'tool' && !slot.deploymentKey) {
+      const selected = versions.find((version) => version.id === slot.versionId)
+      const deploymentKey = selected && uniqueToolDeployment(selected.definitionId, deployments)
       return deploymentKey ? { ...slot, deploymentKey } : slot
     }
     if (slot.required === false || slot.versionId || versions.length !== 1) return slot
-    const versionId = versions[0]!.id
+    const version = versions[0]!
     return {
       ...slot,
-      versionId,
-      deploymentKey: slot.type === 'tool' ? uniqueToolDeployment(versionId, deployments) : undefined
+      versionId: version.id,
+      deploymentKey:
+        slot.type === 'tool' ? uniqueToolDeployment(version.definitionId, deployments) : undefined
     }
   })
 }

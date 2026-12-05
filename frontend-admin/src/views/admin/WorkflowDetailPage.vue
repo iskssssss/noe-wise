@@ -866,6 +866,7 @@ import WorkflowConfigFields from '../../components/builder/WorkflowConfigFields.
 import WorkflowInstallationFields from '../../components/builder/WorkflowInstallationFields.vue'
 import {
   defaultInstallationSlots,
+  toolInstallationDeployments,
   toolInstallationVersions
 } from '../../components/builder/workflowInstallationDefaults'
 import type { CapabilityRequirementOption } from '@skillforge/shared/capabilities/types'
@@ -2844,11 +2845,8 @@ async function install() {
       .map((s) => {
         const version = candidateVersions(s).find((v) => v.id === s.versionId)
         if (!version) throw Error('请选择 ' + s.label + ' 的已发布能力')
-        const dep = deployments.value.find(
-          (d) =>
-            d.deploymentKey === s.deploymentKey &&
-            d.toolVersionId === version.id &&
-            ['MCP', 'PLATFORM'].includes(d.providerType)
+        const dep = toolInstallationDeployments(version.definitionId, deployments.value).find(
+          (d) => d.deploymentKey === s.deploymentKey
         )
         if (s.type === 'tool' && !dep) throw Error('请选择工具部署')
         const knowledgeRevision = knowledgeRevisions.value[version.id]

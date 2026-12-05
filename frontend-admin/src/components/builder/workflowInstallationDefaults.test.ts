@@ -2,32 +2,38 @@ import { describe, expect, it } from 'vitest'
 import type { CapabilityDeployment, CapabilityVersion } from '../../api'
 import {
   defaultInstallationSlots,
+  toolInstallationDeployments,
   toolInstallationVersions,
   uniqueToolDeployment
 } from './workflowInstallationDefaults'
 import { matchesWorkflowVersion } from '../../utils/workflow'
 
 describe('工作流安装的默认实例', () => {
-  const version = { id: 'v1' } as CapabilityVersion
+  const version = { id: 'v2', definitionId: 'tool' } as CapabilityVersion
   const deployment = (key: string) =>
-    ({ deploymentKey: key, toolVersionId: 'v1', providerType: 'MCP' }) as CapabilityDeployment
+    ({
+      deploymentKey: key,
+      toolVersionId: 'v1',
+      toolDefinitionId: 'tool',
+      providerType: 'MCP'
+    }) as CapabilityDeployment
   it('只为已选择的有效版本补全唯一实例，保留明确选择', () => {
     const candidates = () => [version]
     type Slot = { type: string; versionId?: string; deploymentKey?: string; required?: boolean }
     expect(
-      defaultInstallationSlots<Slot>([{ type: 'tool', versionId: 'v1' }], candidates, [
+      defaultInstallationSlots<Slot>([{ type: 'tool', versionId: 'v2' }], candidates, [
         deployment('a')
       ])[0]?.deploymentKey
     ).toBe('a')
     expect(
-      defaultInstallationSlots<Slot>([{ type: 'tool', versionId: 'v1' }], candidates, [
+      defaultInstallationSlots<Slot>([{ type: 'tool', versionId: 'v2' }], candidates, [
         deployment('a'),
         deployment('b')
       ])[0]?.deploymentKey
     ).toBeUndefined()
     expect(
       defaultInstallationSlots(
-        [{ type: 'tool', versionId: 'v1', deploymentKey: 'old' }],
+        [{ type: 'tool', versionId: 'v2', deploymentKey: 'old' }],
         candidates,
         [deployment('a')]
       )[0]?.deploymentKey
@@ -45,7 +51,7 @@ describe('工作流安装的默认实例', () => {
   })
 })
 
-it('工具摘要按能力键和版本约束筛选，部署只匹配精确版本', () => {
+it('工具摘要按能力键和版本约束筛选，部署按工具定义匹配', () => {
   const options = [
     {
       id: '10',
@@ -90,8 +96,21 @@ it('工具摘要按能力键和版本约束筛选，部署只匹配精确版本'
     }
   ])
   const deployments = [
-    { deploymentKey: 'wrong-version', toolVersionId: '102', providerType: 'MCP' },
-    { deploymentKey: 'right-version', toolVersionId: '101', providerType: 'PLATFORM' }
+    {
+      deploymentKey: 'other-tool',
+      toolVersionId: '103',
+      toolDefinitionId: '12',
+      providerType: 'MCP'
+    },
+    {
+      deploymentKey: 'original-deployment',
+      toolVersionId: '100',
+      toolDefinitionId: '10',
+      providerType: 'PLATFORM'
+    }
   ] as CapabilityDeployment[]
-  expect(uniqueToolDeployment(versions[0]?.id, deployments)).toBe('right-version')
+  expect(toolInstallationDeployments(versions[0]?.definitionId, deployments)).toEqual([
+    deployments[1]
+  ])
+  expect(uniqueToolDeployment(versions[0]?.definitionId, deployments)).toBe('original-deployment')
 })

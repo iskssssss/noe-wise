@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { useId } from 'vue'
+import { computed, useId } from 'vue'
 import { guardFormEnter } from '@skillforge/shared/admin'
 import FieldTip from '@skillforge/shared/components/FieldTip.vue'
 import { vDescribedBy } from '@skillforge/shared/directives/describedBy'
 import type { CapabilityDeployment } from '../../api'
 import type { WorkflowConfigField } from '../../utils/workflow'
 import {
+  toolInstallationDeployments,
   uniqueToolDeployment,
   type WorkflowInstallationVersion
 } from './workflowInstallationDefaults'
@@ -36,6 +37,24 @@ const emit = defineEmits<{
   'update:customPrompt': [value: string]
 }>()
 const tip = useId()
+const slotOptions = computed(() =>
+  props.slots.map((slot) => {
+    const versions = props.candidates(slot)
+    const selectedVersion = versions.find((version) => version.id === slot.versionId)
+    const deployments =
+      slot.type === 'tool'
+        ? toolInstallationDeployments(selectedVersion?.definitionId, props.deployments)
+        : []
+    return {
+      slot,
+      versions,
+      selectedVersion,
+      deployments,
+      hasUniqueDeployment:
+        deployments.length === 1 && deployments[0]!.deploymentKey === slot.deploymentKey
+    }
+  })
+)
 function patchSlot(index: number, patch: Partial<InstallationSlot>) {
   emit(
     'update:slots',
@@ -55,7 +74,13 @@ function patchConfig(key: string, value: FieldValue) {
     scroll-to-error
     @keydown.capture="guardFormEnter"
   >
-    <ElFormItem v-for="(slot, index) in slots" :key="slot.slot" :label="slot.label || slot.slot">
+    <ElFormItem
+      v-for="(
+        { slot, versions, selectedVersion, deployments: options, hasUniqueDeployment }, index
+      ) in slotOptions"
+      :key="slot.slot"
+      :label="slot.label || slot.slot"
+    >
       <ElSelect
         :model-value="slot.versionId"
         :disabled="disabled"
@@ -69,75 +94,52 @@ function patchConfig(key: string, value: FieldValue) {
             versionId: $event || undefined,
             deploymentKey:
               slot.type === 'tool'
-                ? uniqueToolDeployment($event || undefined, deployments)
+                ? uniqueToolDeployment(
+                    versions.find((v) => v.id === $event)?.definitionId,
+                    deployments
+                  )
                 : undefined
           })
         "
       >
         <ElOption
-          v-for="v in candidates(slot)"
+          v-for="v in versions"
           :key="v.id"
           :value="v.id"
           :label="v.name + ' · ' + v.versionKey"
         />
       </ElSelect>
       <ElSelect
-        v-if="
-          slot.type === 'tool' &&
-          slot.versionId &&
-          !(
-            slot.deploymentKey &&
-            slot.deploymentKey === uniqueToolDeployment(slot.versionId, deployments)
-          )
-        "
+        v-if="slot.type === 'tool' && slot.versionId && !hasUniqueDeployment"
         :model-value="slot.deploymentKey"
         :disabled="disabled"
         placeholder="选择工具部署"
         @update:model-value="patchSlot(index, { deploymentKey: $event })"
       >
         <ElOption
-          v-for="d in deployments.filter(
-            (d) =>
-              d.toolVersionId === slot.versionId && ['MCP', 'PLATFORM'].includes(d.providerType)
-          )"
+          v-for="d in options"
           :key="d.deploymentKey"
           :label="d.deploymentKey"
           :value="d.deploymentKey"
         />
       </ElSelect>
-      <span
-        v-if="
-          slot.type === 'tool' &&
-          slot.deploymentKey &&
-          slot.deploymentKey === uniqueToolDeployment(slot.versionId, deployments)
-        "
-        class="admin-field-help"
-        >已选择唯一可用实例</span
-      >
+      <span v-if="hasUniqueDeployment" class="admin-field-help">已选择唯一可用实例</span>
       <FieldTip :id="tip + '-' + encodeURIComponent(slot.slot)"
         >必填槽的唯一候选自动选择；工具有多个可用实例时请选择对应实例。</FieldTip
       >
-      <p v-if="!candidates(slot).length" class="admin-field-help" role="status">
+      <p v-if="!versions.length" class="admin-field-help" role="status">
         没有符合 {{ slot.capability_id }} /
         {{ slot.version_constraint }} 的已发布版本，请先发布对应能力。
       </p>
-      <p
-        v-else-if="slot.versionId && !candidates(slot).some((v) => v.id === slot.versionId)"
-        class="admin-field-help"
-        role="status"
-      >
+      <p v-else-if="slot.versionId && !selectedVersion" class="admin-field-help" role="status">
         已选版本不再可用，原选择已保留，请重新选择。
       </p>
       <p
         v-if="
           slot.type === 'tool' &&
+          selectedVersion &&
           slot.deploymentKey &&
-          !deployments.some(
-            (d) =>
-              d.deploymentKey === slot.deploymentKey &&
-              d.toolVersionId === slot.versionId &&
-              ['MCP', 'PLATFORM'].includes(d.providerType)
-          )
+          !options.some((d) => d.deploymentKey === slot.deploymentKey)
         "
         class="admin-field-help"
         role="status"

@@ -2071,7 +2071,13 @@ describe('工作流布局保存与恢复', () => {
       ])
     )
     mocks.deployments.mockResolvedValue([
-      { deploymentKey: 'deploy-a', toolVersionId: '101', revision: 3, providerType: 'MCP' }
+      {
+        deploymentKey: 'deploy-a',
+        toolVersionId: '101',
+        toolDefinitionId: '10',
+        revision: 3,
+        providerType: 'MCP'
+      }
     ])
     mocks.install.mockResolvedValue({ instanceId: 'instance-9', installationRevision: '7' })
     wrapper = mount(WorkflowDetailPage, { attachTo: document.body })

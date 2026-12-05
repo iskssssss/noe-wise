@@ -637,7 +637,13 @@ describe('智能体内工作流接入', () => {
         }
       ])
     mocks.deployments.mockResolvedValue([
-      { deploymentKey: 'only', toolVersionId: '101', providerType: 'MCP', revision: 3 }
+      {
+        deploymentKey: 'only',
+        toolVersionId: '100',
+        toolDefinitionId: '10',
+        providerType: 'MCP',
+        revision: 3
+      }
     ])
     const wrapper = await open()
     expect(mocks.requirementOptions).toHaveBeenCalledExactlyOnceWith('TOOL')
@@ -687,7 +693,14 @@ describe('智能体内工作流接入', () => {
       expect.objectContaining({
         config: { note: '保留配置', threshold: 999.99 },
         bindings: expect.objectContaining({
-          capabilities: [expect.objectContaining({ tool_deployment_id: 'only' })]
+          capabilities: [
+            {
+              slot: 'tool',
+              capability: { type: 'TOOL', capabilityId: '10', versionId: '101' },
+              tool_deployment_id: 'only',
+              tool_deployment_revision: 3
+            }
+          ]
         })
       })
     )
