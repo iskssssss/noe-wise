@@ -276,6 +276,50 @@ describe('工作流布局保存与恢复', () => {
     expect(wrapper.findComponent({ name: 'WorkflowTestPanel' }).props('dirty')).toBe(true)
   })
 
+  it('安装参数的非法数字编辑阻止使用旧值校验、保存、发布、导出或保存后测试', async () => {
+    mocks.get.mockResolvedValue({
+      ...value,
+      definition: {
+        ...value.definition,
+        meta: {
+          ...value.definition.meta,
+          config_schema: [{ key: 'threshold', type: 'number', default: 999 }]
+        }
+      }
+    })
+    wrapper = mount(WorkflowDetailPage, { attachTo: document.body })
+    await flushPromises()
+    await wrapper.get('#tab-info').trigger('click')
+    const input = wrapper.get<HTMLInputElement>('input[data-config-number="0.default"]')
+    await input.setValue('999.9999999999999999')
+    await input.trigger('blur')
+
+    for (const action of ['校验', '保存草稿', '保存并发布', '导出定义', '比较已发布版本']) {
+      await button(action).trigger('click')
+      await flushPromises()
+      expect(wrapper.get('#tab-checks').attributes('aria-selected')).toBe('true')
+      expect(wrapper.text()).toContain('默认值无法精确提交')
+    }
+    const panel = wrapper.findComponent({ name: 'WorkflowTestPanel' })
+    expect(panel.props('dirty')).toBe(true)
+    panel.vm.$emit('save')
+    await flushPromises()
+    for (const write of [
+      mocks.validate,
+      mocks.validateContent,
+      mocks.save,
+      mocks.publish,
+      mocks.saveAndPublish
+    ]) {
+      expect(write).not.toHaveBeenCalled()
+    }
+    expect(mocks.history).not.toHaveBeenCalled()
+    await button('定位问题').trigger('click')
+    await flushPromises()
+    expect(document.activeElement).toBe(input.element)
+    expect(input.element.value).toBe('999.9999999999999999')
+  })
+
   it('测试面板读取最新草稿复用未保存确认，取消保留修改，确认后只读新修订', async () => {
     wrapper = mount(WorkflowDetailPage, { attachTo: document.body })
     await flushPromises()

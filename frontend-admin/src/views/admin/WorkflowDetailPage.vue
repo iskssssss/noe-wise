@@ -480,9 +480,11 @@
             @validity-change="governanceValid = $event"
           />
           <WorkflowConfigFields
+            :key="'config-' + editorGeneration"
             data-workflow-field="config_schema"
             v-model="meta.configSchemaText"
             :readonly="readonly || busy || loadingDraft"
+            @problems-change="configNumberProblems = $event"
           />
           <WorkflowCapabilityDeclarations
             data-workflow-field="capability_requirements tools"
@@ -939,6 +941,7 @@ const placementNodeGroups = nodeGroups.map((group) => ({
 const activeTab = ref('design'),
   editorGeneration = ref(0),
   governanceValid = ref(true),
+  configNumberProblems = ref<WorkflowValidationProblem[]>([]),
   resourcePending = ref(false),
   nodeProperties = ref<InstanceType<typeof NodeProperties>>(),
   edgeTable = ref<{ setCurrentRow: (edge: BuilderEdge) => void }>(),
@@ -1065,13 +1068,17 @@ const readonly = computed(
   dirty = computed(
     () =>
       !unavailableDraft.value &&
-      (snapshot() !== saved.value || !governanceValid.value || resourcePending.value)
+      (snapshot() !== saved.value ||
+        !governanceValid.value ||
+        configNumberProblems.value.length > 0 ||
+        resourcePending.value)
   )
 const validationCurrent = computed(
   () =>
     validated.value &&
     validatedSnapshot.value === snapshot() &&
     governanceValid.value &&
+    !configNumberProblems.value.length &&
     !resourcePending.value
 )
 const visibleComparison = computed(() => {
@@ -1079,7 +1086,10 @@ const visibleComparison = computed(() => {
   if (
     value?.draft === draft.value &&
     (value?.edit === undefined ||
-      (value.edit === snapshot() && governanceValid.value && !resourcePending.value))
+      (value.edit === snapshot() &&
+        governanceValid.value &&
+        !configNumberProblems.value.length &&
+        !resourcePending.value))
   )
     return value
   return undefined
@@ -1127,6 +1137,7 @@ const canUndo = computed(
       !busy.value &&
       !resourcePending.value &&
       governanceValid.value &&
+      !configNumberProblems.value.length &&
       historyIndex.value > 0
   ),
   canRedo = computed(
@@ -1135,6 +1146,7 @@ const canUndo = computed(
       !busy.value &&
       !resourcePending.value &&
       governanceValid.value &&
+      !configNumberProblems.value.length &&
       historyIndex.value < history.value.length - 1
   )
 function restore(index: number) {
@@ -1310,12 +1322,20 @@ async function locateProblem(problem: WorkflowValidationProblem) {
     }
     activeTab.value = 'info'
     await nextTick()
+    // ElTabs 在切换面板后会把原面板内的焦点移到标签上。
+    await nextTick()
     const key = problem.fieldPath.replace(/^meta[./]/, '').split(/\.|\[|\//)[0] ?? ''
     const target = [...document.querySelectorAll<HTMLElement>('[data-workflow-field]')].find(
       (element) => element.dataset.workflowField?.split(' ').includes(key)
     )
+    const numberField = /^config_schema\[(\d+)\]\.(default|min|max)$/.exec(problem.fieldPath)
     target?.scrollIntoView?.({ block: 'nearest' })
-    target?.querySelector<HTMLElement>('input,textarea,button')?.focus()
+    const input = numberField
+      ? target?.querySelector<HTMLElement>(
+          `[data-config-number="${numberField[1]}.${numberField[2]}"]`
+        )
+      : target?.querySelector<HTMLElement>('input,textarea,button')
+    input?.focus()
   }
 }
 function editConnections(nodeId: string) {
@@ -1330,6 +1350,7 @@ async function editMenuOptions(nodeId: string) {
 }
 function resetEditors() {
   governanceValid.value = true
+  configNumberProblems.value = []
   resourcePending.value = false
   editorGeneration.value++
 }
@@ -1628,7 +1649,7 @@ async function persistDraft() {
     activeTab.value = 'info'
     throw Error('请先修正输入与输出格式，或保存正在编辑的脚本文件')
   }
-  const issues = workflowProblems(nodes.value, edges.value, meta, referenceContext)
+  const issues = authoringProblems.value
   problems.value = issues
   if (issues.some((issue) => issue.severity === 'error')) {
     activeTab.value = 'checks'
@@ -1940,6 +1961,7 @@ watch(
 )
 async function publish() {
   if (busy.value || draftConflict.value || readonly.value) return
+  if (configNumberProblems.value.length && showDefinitionEncodingProblems()) return
   const noticeOwner = installOwner.value
   const noticeSession = publicationSession()
   const noticeIdentity = auth.identityVersion
@@ -1959,7 +1981,7 @@ async function publish() {
     if (saveFirst) {
       if (!governanceValid.value || resourcePending.value)
         throw Error('请先修正输入与输出格式，或保存正在编辑的脚本文件')
-      const issues = workflowProblems(nodes.value, edges.value, meta, referenceContext)
+      const issues = authoringProblems.value
       problems.value = issues
       if (issues.some((issue) => issue.severity === 'error')) {
         activeTab.value = 'checks'
@@ -2227,6 +2249,10 @@ async function restorePublication(value: WorkflowPublication) {
   })
 }
 async function loadDiff() {
+  if (diffSource.value !== 'saved' && configNumberProblems.value.length) {
+    showDefinitionEncodingProblems()
+    return
+  }
   await run(async () => {
     const comparedDraft = draft.value
     if (!comparedDraft) return
@@ -2262,6 +2288,10 @@ async function loadDiff() {
   })
 }
 async function compareRemoteDraft() {
+  if (configNumberProblems.value.length) {
+    showDefinitionEncodingProblems()
+    return
+  }
   await run(async () => {
     const comparedDraft = draft.value
     if (!comparedDraft) return
@@ -2372,12 +2402,14 @@ const referenceContext = {
       })
     )
 }
+const authoringProblems = computed(() => [
+  ...configNumberProblems.value,
+  ...workflowProblems(nodes.value, edges.value, meta, referenceContext)
+])
 const visibleProblems = computed(() => {
   const liveProblem = (problem: WorkflowValidationProblem) =>
     problem.code === 'VARIABLE_REFERENCE' || isDefinitionEncodingProblem(problem)
-  const live = workflowProblems(nodes.value, edges.value, meta, referenceContext).filter(
-    liveProblem
-  )
+  const live = authoringProblems.value.filter(liveProblem)
   return [...problems.value.filter((problem) => !liveProblem(problem)), ...live]
 })
 let schemaRequest = 0
