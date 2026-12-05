@@ -160,7 +160,10 @@ describe('机构执行树页面接线', () => {
     await flushPromises()
     expect(wrapper.text()).toContain('第 2 页')
     calls.list.mockRejectedValueOnce(new Error('刷新失败'))
-    await wrapper.findAll('button').find((button) => button.text() === '刷新')!.trigger('click')
+    await wrapper
+      .findAll('button')
+      .find((button) => button.text() === '刷新')!
+      .trigger('click')
     await flushPromises()
     expect(wrapper.text()).toContain('第 2 页')
     await wrapper.get('button.round-more').trigger('click')
@@ -204,6 +207,68 @@ describe('机构执行树页面接线', () => {
     })
     expect(wrapper.getComponent({ name: 'ObservationTree' }).props('focusNode')).toBe('node-A')
     expect(calls.content).not.toHaveBeenCalled()
+  })
+  it('打开节点深链后切轮，刷新只定位当前轮已选中的节点', async () => {
+    const first = summary()
+    const second = { ...first, root_input_id: 'second-root', input: '第二轮请求正文' }
+    const secondNode = {
+      ...node('second-node'),
+      root_input_id: second.root_input_id,
+      source_event_ids: ['source-event-B']
+    }
+    calls.list.mockResolvedValue({
+      items: [first, second],
+      page: 1,
+      page_size: 20,
+      total: 2,
+      read_at: readAt
+    })
+    calls.detail.mockImplementation(async (input) =>
+      input.root_input_id === second.root_input_id
+        ? { ...detail(), summary: second, snapshot: 'snapshot:second' }
+        : detail()
+    )
+    calls.nodes.mockImplementation(async (input) =>
+      input.root_input_id === second.root_input_id
+        ? { ...page(), items: [secondNode], snapshot: 'snapshot:second' }
+        : page()
+    )
+    const { wrapper } = await open(
+      'session_id=session-A&root_input_id=session-A-root&node_id=source-event-A'
+    )
+    expect(calls.nodes.mock.calls[0]![0]).toMatchObject({
+      root_input_id: first.root_input_id,
+      node_id: 'source-event-A'
+    })
+
+    await wrapper
+      .findAll('.round-menu .el-menu-item')
+      .find((item) => item.text().includes(second.input))!
+      .trigger('click')
+    await flushPromises()
+    expect(calls.nodes.mock.calls[1]![0]).toMatchObject({
+      root_input_id: second.root_input_id,
+      node_id: undefined
+    })
+    const tree = wrapper.getComponent(ObservationTree)
+    await tree.get('[data-node-id="second-node"]').trigger('click')
+    expect(tree.props('focusNode')).toBe('second-node')
+
+    await wrapper
+      .findAll('button')
+      .find((button) => button.text() === '刷新')!
+      .trigger('click')
+    await flushPromises()
+    expect(calls.nodes).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        session_id: first.session_id,
+        root_input_id: second.root_input_id,
+        snapshot: 'snapshot:second',
+        node_id: 'second-node'
+      }),
+      expect.anything()
+    )
+    expect(tree.props('focusNode')).toBe('second-node')
   })
   it('切换会话取消正文请求，迟到内容不能进入新会话', async () => {
     const pending = deferred<{

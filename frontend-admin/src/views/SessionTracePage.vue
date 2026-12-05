@@ -132,21 +132,24 @@ async function reload() {
   const value = await listTask.reload()
   if (requestedSession !== session.value) return
   const requested = typeof route.query.root_input_id === 'string' ? route.query.root_input_id : ''
+  const requestedNode =
+    requested && typeof route.query.node_id === 'string' ? route.query.node_id : ''
   if (!value) {
     listPage.value = previousPage
-    if (!rootInput.value && requested)
-      await selectRound(
-        requested,
-        typeof route.query.node_id === 'string' ? route.query.node_id : ''
-      )
+    if (!rootInput.value && requested) await selectRound(requested, requestedNode)
     return
   }
   rounds.value = value.items
   listTotal.value = value.total
-  await selectRound(
-    rootInput.value || requested || value.items[0]?.root_input_id || '',
-    typeof route.query.node_id === 'string' ? route.query.node_id : ''
-  )
+  if (!rootInput.value) {
+    await selectRound(requested || value.items[0]?.root_input_id || '', requestedNode)
+    return
+  }
+  const focusMatchesSearch =
+    !searchQuery.value ||
+    (searchQuery.value === appliedSearchQuery.value &&
+      page.value?.items.some((node) => node.node_id === focusNode.value))
+  await selectRound(rootInput.value, focusMatchesSearch ? focusNode.value : '')
 }
 async function moreRounds() {
   if (listTask.loading.value) return
