@@ -1,4 +1,4 @@
-import { onScopeDispose, ref, watch, type Ref } from 'vue'
+import { computed, onScopeDispose, ref, shallowReactive, watch, type Ref } from 'vue'
 import {
   CHAT_GOAL_DEFAULT_MAX_ROUNDS,
   CHAT_GOAL_MAX_OBJECTIVE_LENGTH,
@@ -12,6 +12,7 @@ import {
   type ChatGoalStatus
 } from './chatGoal'
 import type { ChatRunDeliveryQuery, ChatRunDeliveryStatus } from './chatDelivery'
+import { HttpClientError } from '../utils/http'
 
 /** 聊天输入框可显式触发的控制命令，用于宿主菜单展示。 */
 export interface ChatCommand {
@@ -34,9 +35,15 @@ export interface ChatControlApi {
   delivery: ChatRunDeliveryQuery
 }
 
-interface PendingCommand {
+type PendingCommand = {
+  scope: string
   commandId: string
-  expectedRevision?: number
+} & ({ kind: 'create' } | { kind: 'control'; expectedRevision: number })
+
+interface CommandResult {
+  draft?: string
+  status?: ChatGoalStatus
+  runId?: string | null
 }
 
 const GOAL_USAGE = `请在当前输入框补充目标。\n用法：/goal [--rounds ${CHAT_GOAL_MIN_ROUNDS}-${CHAT_GOAL_MAX_ROUNDS}] <目标>\n查询：/goal status；暂停：/goal pause；继续：/goal resume`
@@ -90,11 +97,12 @@ export function parseChatControlCommand(text: string): ChatControlCommand | unde
 /**
  * 执行显式聊天控制命令。
  *
- * scope 改变时会丢弃迟到响应和未完成命令，避免旧会话的事实覆盖当前会话。
+ * scope 改变时丢弃迟到的界面更新，保留原作用域中结果未知的命令身份。
  */
 export function useChatControlCommands(scope: () => string): {
   busy: Ref<boolean>
   feedback: Ref<string>
+  hasPending: Readonly<Ref<boolean>>
   refreshKey: Ref<number>
   clearFeedback: () => void
   reset: () => void
@@ -103,18 +111,20 @@ export function useChatControlCommands(scope: () => string): {
     sessionId: string,
     text: string,
     runId?: string
-  ) => Promise<{ draft?: string; runId?: string } | undefined>
+  ) => Promise<CommandResult | undefined>
 } {
   const busy = ref(false)
   const feedback = ref('')
   const refreshKey = ref(0)
-  const pending = new Map<string, PendingCommand>()
+  const pending = shallowReactive(new Map<string, PendingCommand>())
+  const hasPending = computed(() =>
+    [...pending.values()].some((record) => record.scope === scope())
+  )
   let scopeRevision = 0
   let disposed = false
 
   function reset(): void {
     scopeRevision++
-    pending.clear()
     busy.value = false
     feedback.value = ''
   }
@@ -138,22 +148,12 @@ export function useChatControlCommands(scope: () => string): {
     if (current(requestScope, requestRevision)) feedback.value = message
   }
 
-  function pendingCommand(sessionId: string, text: string): [string, PendingCommand] {
-    const key = pendingKey(sessionId, text)
-    let command = pending.get(key)
-    if (!command) {
-      command = { commandId: commandId() }
-      pending.set(key, command)
-    }
-    return [key, command]
-  }
-
   async function execute(
     api: ChatControlApi,
     sessionId: string,
     text: string,
     runId?: string
-  ): Promise<{ draft?: string; runId?: string } | undefined> {
+  ): Promise<CommandResult | undefined> {
     const command = parseChatControlCommand(text)
     if (!command) return undefined
 
@@ -179,6 +179,20 @@ export function useChatControlCommands(scope: () => string): {
       )
       return undefined
     }
+    const key = pendingKey(requestScope, sessionId, text)
+    const retrying = pending.has(key)
+    if (
+      hasPending.value &&
+      (command.kind === 'create' || command.kind === 'pause' || command.kind === 'resume') &&
+      !retrying
+    ) {
+      setFeedback(
+        requestScope,
+        requestRevision,
+        '上一条目标命令的结果尚未确认。请先发送 /goal status 核对，仍需重试时原样发送上一条命令'
+      )
+      return undefined
+    }
 
     busy.value = true
     try {
@@ -193,12 +207,27 @@ export function useChatControlCommands(scope: () => string): {
       }
       return await showDelivery(api, sessionId, runId!, requestScope, requestRevision)
     } catch (error) {
+      if (error instanceof HttpClientError) {
+        error.claimFeedback()
+        if (
+          !retrying &&
+          pending.has(key) &&
+          (([400, 401, 403, 404, 422].includes(error.status) &&
+            ['UNAUTHORIZED', 'FORBIDDEN', 'NOT_FOUND', 'VALIDATION_ERROR'].includes(
+              error.code ?? ''
+            )) ||
+            error.code === 'goal_already_active')
+        ) {
+          pending.delete(key)
+          setFeedback(requestScope, requestRevision, error.userMessage)
+          return undefined
+        }
+      }
       if (
-        current(requestScope, requestRevision) &&
         (command.kind === 'pause' || command.kind === 'resume') &&
         isGoalRevisionConflict(error)
       ) {
-        pending.delete(pendingKey(sessionId, text))
+        pending.delete(key)
         setFeedback(
           requestScope,
           requestRevision,
@@ -209,7 +238,7 @@ export function useChatControlCommands(scope: () => string): {
       const message =
         command.kind === 'delivery'
           ? '暂时无法读取送达状态，可再次发送 /delivery 查询'
-          : command.kind === 'status'
+          : command.kind === 'status' || !pending.has(key)
             ? '暂时无法读取目标状态，可再次发送 /goal status 查询'
             : '操作结果尚未确认。请先发送 /goal status 核对；仍需重试时，保持当前会话并原样发送原命令'
       setFeedback(requestScope, requestRevision, message)
@@ -226,16 +255,22 @@ export function useChatControlCommands(scope: () => string): {
     command: Extract<ChatControlCommand, { kind: 'create' }>,
     requestScope: string,
     requestRevision: number
-  ): Promise<{ runId?: string } | undefined> {
-    const [key, record] = pendingCommand(sessionId, text)
+  ): Promise<CommandResult | undefined> {
+    const key = pendingKey(requestScope, sessionId, text)
+    const record = pending.get(key) ?? {
+      kind: 'create',
+      scope: requestScope,
+      commandId: commandId()
+    }
+    pending.set(key, record)
     const status = await api.createGoal(
       sessionId,
       record.commandId,
       command.objective,
       command.maxRounds
     )
-    if (!current(requestScope, requestRevision)) return undefined
     pending.delete(key)
+    if (!current(requestScope, requestRevision)) return undefined
     refreshKey.value++
     setFeedback(
       requestScope,
@@ -244,7 +279,7 @@ export function useChatControlCommands(scope: () => string): {
         ? `持续目标已提交：${goalSummary(status.goal)}`
         : '目标请求已提交，可发送 /goal status 查询当前状态'
     )
-    return status.goal?.last_run_id ? { runId: status.goal.last_run_id } : {}
+    return { status, runId: status.goal?.last_run_id }
   }
 
   async function showGoalStatus(
@@ -252,7 +287,7 @@ export function useChatControlCommands(scope: () => string): {
     sessionId: string,
     requestScope: string,
     requestRevision: number
-  ): Promise<Record<string, never> | undefined> {
+  ): Promise<CommandResult | undefined> {
     const status = await api.goals(sessionId)
     if (!current(requestScope, requestRevision)) return undefined
     refreshKey.value++
@@ -263,7 +298,7 @@ export function useChatControlCommands(scope: () => string): {
         ? `目标：${shortText(status.goal.objective)}\n状态：${chatGoalStatusLabel(status)}，${status.goal.rounds_started}/${status.goal.max_rounds} 轮`
         : '当前会话还没有持续目标'
     )
-    return {}
+    return { status }
   }
 
   async function controlGoal(
@@ -273,29 +308,34 @@ export function useChatControlCommands(scope: () => string): {
     kind: 'pause' | 'resume',
     requestScope: string,
     requestRevision: number
-  ): Promise<Record<string, never> | undefined> {
-    const [key, record] = pendingCommand(sessionId, text)
-    let status: ChatGoalStatus
-    if (record.expectedRevision === undefined) {
-      status = await api.goals(sessionId)
+  ): Promise<CommandResult | undefined> {
+    const key = pendingKey(requestScope, sessionId, text)
+    let record = pending.get(key)
+    if (record?.kind !== 'control') {
+      const status = await api.goals(sessionId)
       if (!current(requestScope, requestRevision)) return undefined
       const blocked = controlBlockedMessage(kind, status)
       if (blocked) {
-        pending.delete(key)
         setFeedback(requestScope, requestRevision, blocked)
-        return {}
+        return { status }
       }
-      record.expectedRevision = status.goal!.revision
+      record = {
+        kind: 'control',
+        scope: requestScope,
+        commandId: commandId(),
+        expectedRevision: status.goal!.revision
+      }
+      pending.set(key, record)
     }
     const response =
       kind === 'pause'
         ? await api.pauseGoal(sessionId, record.commandId, record.expectedRevision)
         : await api.resumeGoal(sessionId, record.commandId, record.expectedRevision)
-    if (!current(requestScope, requestRevision)) return undefined
     pending.delete(key)
+    if (!current(requestScope, requestRevision)) return undefined
     refreshKey.value++
     setFeedback(requestScope, requestRevision, goalControlFeedback(kind, response))
-    return {}
+    return { status: response }
   }
 
   async function showDelivery(
@@ -315,24 +355,22 @@ export function useChatControlCommands(scope: () => string): {
     return {}
   }
 
-  return { busy, feedback, refreshKey, clearFeedback, reset, execute }
+  return { busy, feedback, hasPending, refreshKey, clearFeedback, reset, execute }
 }
 
 function goalHelp(draft: string): Extract<ChatControlCommand, { kind: 'help' }> {
   return { kind: 'help', message: GOAL_USAGE, draft }
 }
 
-function pendingKey(sessionId: string, text: string): string {
-  return `${sessionId}\u0000${text}`
+function pendingKey(scope: string, sessionId: string, text: string): string {
+  return JSON.stringify([scope, sessionId, text])
 }
 
 function isGoalRevisionConflict(error: unknown): boolean {
-  if (!error || typeof error !== 'object') return false
-  const failure = error as { status?: unknown; technicalDetails?: unknown }
   return (
-    failure.status === 409 &&
-    (failure.technicalDetails === 'goal_revision_conflict' ||
-      failure.technicalDetails === 'goal_state_conflict')
+    error instanceof HttpClientError &&
+    error.status === 409 &&
+    (error.code === 'goal_revision_conflict' || error.code === 'goal_state_conflict')
   )
 }
 

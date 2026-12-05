@@ -32,6 +32,10 @@ const mocks = vi.hoisted(() => ({
   createSession: vi.fn(),
   sessionCreationResult: vi.fn(),
   submit: vi.fn(),
+  goals: vi.fn(),
+  createGoal: vi.fn(),
+  pauseGoal: vi.fn(),
+  resumeGoal: vi.fn(),
   history: vi.fn(),
   observe: vi.fn(),
   uploadAttachment: vi.fn(),
@@ -48,6 +52,10 @@ vi.mock('../api', () => ({
       createSessionWithReceipt: mocks.createSession,
       sessionCreationResult: mocks.sessionCreationResult,
       submit: mocks.submit,
+      goals: mocks.goals,
+      createGoal: mocks.createGoal,
+      pauseGoal: mocks.pauseGoal,
+      resumeGoal: mocks.resumeGoal,
       sessionDetail: mocks.sessionDetail,
       history: mocks.history,
       observeSession: mocks.observe,
@@ -198,6 +206,132 @@ describe('后台 Chat 页面发送显式目标', () => {
       .findAllComponents(ElInput)
       .find((field) => field.props('placeholder') === '输入消息')!
     expect(input.props('modelValue')).toBe('未选择目标的草稿')
+  })
+})
+
+describe('机构聊天输入框的 /goal 命令', () => {
+  const historicalSession = 'historical-session'
+  const goalStatus = (revision: number, state: 'ACTIVE' | 'PAUSED') => ({
+    goal: {
+      goal_id: 'goal-1',
+      revision,
+      objective: '核对待处理订单',
+      state,
+      max_rounds: 5,
+      rounds_started: 2
+    },
+    continuation_enabled: state === 'ACTIVE',
+    completion_pending: false,
+    publication: null
+  })
+
+  async function openHistoricalSession() {
+    mocks.sessionDetail.mockResolvedValueOnce({
+      session: { session_id: historicalSession },
+      end_user_id: '42',
+      target_agent_id: '101',
+      closed: false
+    })
+    await open()
+    await choose('历史会话', '未选择目标的历史会话')
+  }
+
+  it('已有会话的 /goal status 只读查询目标，不发送聊天', async () => {
+    mocks.goals.mockResolvedValueOnce(goalStatus(3, 'PAUSED'))
+    await openHistoricalSession()
+    await send('/goal status')
+
+    expect(mocks.submit).not.toHaveBeenCalled()
+    expect(mocks.createSession).not.toHaveBeenCalled()
+    expect(mocks.goals.mock.calls.map(([sessionId]) => sessionId)).toEqual([historicalSession])
+    expect(mocks.createGoal).not.toHaveBeenCalled()
+    expect(mocks.pauseGoal).not.toHaveBeenCalled()
+    expect(mocks.resumeGoal).not.toHaveBeenCalled()
+    expect(wrapper!.get('.debug-composer').text()).toContain('核对待处理订单')
+    expect(wrapper!.get('.debug-composer').text()).toContain('已暂停')
+  })
+
+  it('未建会话时无效的 /goal --rounds 参数保留草稿且不创建会话或聊天', async () => {
+    const draft = '/goal --rounds 0 核对订单'
+    await open()
+    await choose('终端用户', '目标回归用户')
+    await choose('选择智能体或团队', '已发布智能体')
+    await send(draft)
+
+    expect(mocks.createSession).not.toHaveBeenCalled()
+    expect(mocks.submit).not.toHaveBeenCalled()
+    expect(mocks.createGoal).not.toHaveBeenCalled()
+    const composer = wrapper!.get('.debug-composer')
+    expect(composer.get<HTMLTextAreaElement>('textarea').element.value).toBe(draft)
+    expect(composer.text()).toContain('/goal [--rounds 1-1024] <目标>')
+  })
+
+  it('创建目标等待会话回执，再为确认的会话提交一次 Goal', async () => {
+    let confirmCreation!: (receipt: { request_id: string; session_id: string }) => void
+    mocks.createSession.mockImplementationOnce(
+      () => new Promise((resolve) => (confirmCreation = resolve))
+    )
+    mocks.createGoal.mockResolvedValueOnce(goalStatus(1, 'ACTIVE'))
+    await open()
+    await choose('终端用户', '目标回归用户')
+    await choose('选择智能体或团队', '已发布智能体')
+    await send('/goal --rounds 5 核对待处理订单')
+
+    expect(mocks.createSession).toHaveBeenCalledExactlyOnceWith(expect.any(String), '42', {
+      agent_id: '101'
+    })
+    expect(mocks.createGoal).not.toHaveBeenCalled()
+    expect(mocks.submit).not.toHaveBeenCalled()
+
+    confirmCreation({
+      request_id: mocks.createSession.mock.calls[0]![0],
+      session_id: 'confirmed-goal-session'
+    })
+    await flushPromises()
+    expect(mocks.createGoal).toHaveBeenCalledExactlyOnceWith(
+      'confirmed-goal-session',
+      expect.any(String),
+      '核对待处理订单',
+      5
+    )
+    expect(mocks.submit).not.toHaveBeenCalled()
+    const composer = wrapper!.get('.debug-composer')
+    expect(composer.text()).toContain('持续目标已提交')
+    expect(composer.get<HTMLTextAreaElement>('textarea').element.value).toBe('')
+  })
+
+  it('暂停响应未知后查询到新修订，再发原命令仍沿用原身份和修订', async () => {
+    mocks.goals
+      .mockResolvedValueOnce(goalStatus(3, 'ACTIVE'))
+      .mockResolvedValueOnce(goalStatus(4, 'PAUSED'))
+    mocks.pauseGoal
+      .mockRejectedValueOnce(new HttpClientError({ status: 0, userMessage: '连接中断' }))
+      .mockResolvedValueOnce(goalStatus(4, 'PAUSED'))
+    await openHistoricalSession()
+    await send('/goal pause')
+    expect(mocks.pauseGoal).toHaveBeenCalledExactlyOnceWith(
+      historicalSession,
+      expect.any(String),
+      3
+    )
+    const original = mocks.pauseGoal.mock.calls[0]!
+    const composer = wrapper!.get('.debug-composer')
+    expect(composer.text()).toContain('操作结果尚未确认')
+
+    await send('/goal status')
+    expect(mocks.goals.mock.calls.map(([sessionId]) => sessionId)).toEqual([
+      historicalSession,
+      historicalSession
+    ])
+    expect(composer.text()).toContain('已暂停')
+    expect(mocks.pauseGoal).toHaveBeenCalledOnce()
+
+    await send('/goal pause')
+    expect(mocks.pauseGoal.mock.calls).toEqual([original, original])
+    expect(mocks.goals).toHaveBeenCalledTimes(2)
+    expect(mocks.resumeGoal).not.toHaveBeenCalled()
+    expect(mocks.createSession).not.toHaveBeenCalled()
+    expect(mocks.submit).not.toHaveBeenCalled()
   })
 })
 

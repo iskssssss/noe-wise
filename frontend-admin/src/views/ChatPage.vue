@@ -441,6 +441,9 @@
           <p id="chat-compose-help" class="admin-field-help">
             Enter 换行，Ctrl+Enter 发送。新会话可重新选择终端用户和智能体。
           </p>
+          <p v-if="goalCommandFeedback" class="admin-field-help" role="status">
+            {{ goalCommandFeedback }}
+          </p>
           <div class="toolbar">
             <ElButton
               type="primary"
@@ -449,7 +452,7 @@
               :disabled="
                 readOnly ||
                 !!deferredUpload ||
-                (!sessionId && !canCreate) ||
+                (!sessionId && !canCreate && !isGoalCommandDraft) ||
                 (!input.trim() && !attachments.length && !mediaIds.length && !references.length)
               "
               >发送</ElButton
@@ -665,12 +668,21 @@
               >限制持续目标的推进轮次，填写 1–1,024 的整数。</FieldTip
             >
           </ElFormItem>
+          <p v-if="goalCommandPending" class="admin-field-help" role="status">
+            目标命令结果尚未确认。可在对话输入框发送 /goal status 核对。
+          </p>
           <div class="actions">
-            <ElButton :disabled="!sessionId || busy || readOnly" @click="createGoal"
+            <ElButton
+              :disabled="!sessionId || busy || readOnly || goalCommandPending"
+              @click="createGoal"
               >创建目标</ElButton
-            ><ElButton :disabled="readOnly || !goal?.goal || busy" @click="controlGoal('pause')"
+            ><ElButton
+              :disabled="readOnly || !goal?.goal || busy || goalCommandPending"
+              @click="controlGoal('pause')"
               >暂停</ElButton
-            ><ElButton :disabled="readOnly || !goal?.goal || busy" @click="controlGoal('resume')"
+            ><ElButton
+              :disabled="readOnly || !goal?.goal || busy || goalCommandPending"
+              @click="controlGoal('resume')"
               >恢复</ElButton
             >
           </div></ElForm
@@ -995,6 +1007,10 @@ import {
   type ChatTarget
 } from '../api'
 import { CHAT_GOAL_DEFAULT_MAX_ROUNDS } from '@skillforge/shared/components/chatGoal'
+import {
+  parseChatControlCommand,
+  useChatControlCommands
+} from '@skillforge/shared/components/chatCommands'
 import type { BrowserDevices, BrowserTask } from '@skillforge/shared/components/chatBrowser'
 import type { ChatHitlResponse } from '@skillforge/shared/types/chatCollaboration'
 import type { ChatReferenceView } from '@skillforge/shared/components/chatReferences'
@@ -1126,6 +1142,18 @@ const { busy, error, run } = useTask(),
   attachments = ref<SessionAttachment[]>([]),
   references = ref<ChatReferenceView[]>([]),
   mediaIds = ref<string[]>([])
+const isGoalCommandDraft = computed(() => /^\/goal(?:\s|$)/.test(input.value.trim()))
+const goalCommands = useChatControlCommands(() =>
+  JSON.stringify([
+    creationActor.value,
+    auth.identityVersion,
+    sessionId.value,
+    sessionId.value ? '' : endUserId.value,
+    sessionId.value ? '' : targetKey.value
+  ])
+)
+const goalCommandFeedback = goalCommands.feedback
+const goalCommandPending = goalCommands.hasPending
 const restoreSessionError = ref(false),
   restoringSession = ref(false)
 let restoreEpoch = 0
@@ -1954,9 +1982,27 @@ async function dispatchInput(sent: FrozenMessage) {
 async function send() {
   if (pendingInput.value || deferredUpload.value) return
   await run(async () => {
-    const text = input.value.trim()
+    const draft = input.value
+    const text = draft.trim()
     if (!text && !attachments.value.length && !mediaIds.value.length && !references.value.length)
       return
+    if (isGoalCommandDraft.value) {
+      const command = parseChatControlCommand(text)
+      if (command?.kind === 'create') await ensureSession()
+      const result = await goalCommands.execute(api.chat, sessionId.value, text)
+      if (!result) return
+      if (input.value === draft) input.value = result.draft ?? ''
+      if (result.status) {
+        invalidateGoal()
+        goal.value = result.status
+      }
+      if (result.runId) {
+        showLatestMessages()
+        await refreshHistory()
+      }
+      return
+    }
+    goalCommands.clearFeedback()
     await ensureSession()
     showLatestMessages()
     const referenceDraft: ChatReferenceView[] = JSON.parse(JSON.stringify(references.value))
@@ -2845,7 +2891,7 @@ async function refreshPanels(tab?: string | number) {
   })
 }
 async function createGoal() {
-  if (readOnly.value || goalLoading.value) return
+  if (readOnly.value || goalLoading.value || goalCommandPending.value) return
   const session = sessionId.value,
     identity = auth.identityVersion
   await run(async () => {
@@ -2863,7 +2909,7 @@ async function createGoal() {
   })
 }
 async function controlGoal(op: 'pause' | 'resume') {
-  if (readOnly.value || goalLoading.value) return
+  if (readOnly.value || goalLoading.value || goalCommandPending.value) return
   const session = sessionId.value,
     identity = auth.identityVersion
   await run(async () => {
