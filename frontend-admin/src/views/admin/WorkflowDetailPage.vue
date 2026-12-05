@@ -1711,18 +1711,20 @@ async function saveForTest() {
   if (isNew && String(route.params.workflowId) === result.workflowId) testOpen.value = true
   return result.revision
 }
-function isNodeEncodingProblem({ code }: WorkflowValidationProblem) {
-  return code === 'DUPLICATE_ASSIGN_TARGET' || code === 'TOOL_ARGUMENT_VALUE'
+function isDefinitionEncodingProblem({ code }: WorkflowValidationProblem) {
+  return (
+    code === 'DUPLICATE_ASSIGN_TARGET' || code === 'TOOL_ARGUMENT_VALUE' || code === 'CONFIG_SCHEMA'
+  )
 }
-function showNodeEncodingProblems() {
-  if (!visibleProblems.value.some(isNodeEncodingProblem)) return false
+function showDefinitionEncodingProblems() {
+  if (!visibleProblems.value.some(isDefinitionEncodingProblem)) return false
   validated.value = false
   activeTab.value = 'checks'
   return true
 }
 async function validate() {
   if (readonly.value || busy.value || draftConflict.value || creationBlocked.value) return
-  if (showNodeEncodingProblems()) return
+  if (showDefinitionEncodingProblems()) return
   await run(async () => {
     if (!governanceValid.value || resourcePending.value)
       throw Error('请先修正输入与输出格式，或保存正在编辑的脚本文件')
@@ -2279,7 +2281,7 @@ async function compareRemoteDraft() {
 }
 function exportDefinition() {
   error.value = ''
-  if (showNodeEncodingProblems()) return
+  if (showDefinitionEncodingProblems()) return
   if (resourcePending.value || !governanceValid.value) {
     error.value = '请先保存脚本资源或修正 Schema 后再导出，当前编辑内容仍保留。'
     return
@@ -2372,7 +2374,7 @@ const referenceContext = {
 }
 const visibleProblems = computed(() => {
   const liveProblem = (problem: WorkflowValidationProblem) =>
-    problem.code === 'VARIABLE_REFERENCE' || isNodeEncodingProblem(problem)
+    problem.code === 'VARIABLE_REFERENCE' || isDefinitionEncodingProblem(problem)
   const live = workflowProblems(nodes.value, edges.value, meta, referenceContext).filter(
     liveProblem
   )

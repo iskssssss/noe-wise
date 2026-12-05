@@ -722,7 +722,7 @@ function definitionMeta(meta: WorkflowMeta): Record<string, unknown> {
     .filter(Boolean)
   if (tags.length) result.tags = tags
   if (meta.configSchemaText.trim())
-    result.config_schema = requiredJson(meta.configSchemaText, 'meta.config_schema')
+    result.config_schema = parseWorkflowConfigDeclaration(meta.configSchemaText)
   if (meta.author?.trim()) result.author = meta.author.trim()
   if (meta.capability !== undefined) {
     result.capability = JSON.parse(JSON.stringify(meta.capability))
@@ -895,7 +895,10 @@ function metaYamlSection(meta: WorkflowMeta): string[] {
   // flow 形式数组（SnakeYAML 兼容；与手写包 tags: [a, b] 同语义）
   if (tags.length) lines.push(`  tags: [${tags.map((t) => yamlString(t)).join(', ')}]`)
   const schema = meta.configSchemaText.trim()
-  if (schema) lines.push(`  config_schema: ${schema}`)
+  if (schema) {
+    parseWorkflowConfigDeclaration(schema)
+    lines.push(`  config_schema: ${schema}`)
+  }
   // 平台扩展声明（构建器可选编辑；存在即输出，保持上传/编辑往返不丢字段）
   if (meta.author?.trim()) lines.push(`  author: ${yamlString(meta.author.trim())}`)
   if (meta.capability !== undefined) {
@@ -2037,7 +2040,7 @@ export function workflowProblems(
     })
   }
   try {
-    definitionMeta(meta)
+    definitionMeta({ ...meta, configSchemaText: '' })
   } catch (error) {
     problems.push({
       code: 'DECLARATION',
@@ -2063,10 +2066,21 @@ export interface WorkflowConfigField {
   [key: string]: unknown
 }
 
+/** 保留高级编辑中安装参数声明的对象键和原始数字含义。 */
+export function parseWorkflowConfigDeclaration(text: string): unknown[] {
+  const source = text.trim() || '[]'
+  const fields: unknown = JSON.parse(source)
+  if (!Array.isArray(fields)) throw new Error('安装参数声明必须为字段数组')
+  assertJsonValueIntegrity(source, {
+    duplicateKey: '安装参数声明存在重复属性，请为每个对象保留唯一的属性名',
+    numericPrecision: '安装参数声明中的数值无法精确保存，请检查精度和范围'
+  })
+  return fields
+}
+
 /** 安装参数声明是字段数组，字段值在提交安装前按同一契约验证。 */
 export function workflowConfigFields(text: string): WorkflowConfigField[] {
-  const fields: unknown = text.trim() ? JSON.parse(text) : []
-  if (!Array.isArray(fields)) throw new Error('安装参数声明必须为字段数组')
+  const fields = parseWorkflowConfigDeclaration(text)
   const keys = new Set<string>()
   return fields.map((value, index) => {
     if (!value || typeof value !== 'object' || Array.isArray(value))

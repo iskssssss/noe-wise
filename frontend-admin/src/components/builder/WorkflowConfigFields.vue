@@ -108,32 +108,32 @@
 </template>
 <script setup lang="ts">
 import { computed } from 'vue'
-import type { WorkflowConfigField } from '../../utils/workflow'
+import { parseWorkflowConfigDeclaration, type WorkflowConfigField } from '../../utils/workflow'
 const props = defineProps<{ modelValue: string; readonly?: boolean }>()
 const emit = defineEmits<{ 'update:modelValue': [value: string] }>()
 const types = ['string', 'textarea', 'boolean', 'integer', 'number', 'enum']
 const parsed = computed(() => {
   try {
-    const data: unknown = JSON.parse(props.modelValue || '[]')
+    const data = parseWorkflowConfigDeclaration(props.modelValue)
     if (
-      !Array.isArray(data) ||
-      data.some(
-        (v) =>
-          !v ||
-          typeof v !== 'object' ||
-          Array.isArray(v) ||
-          (v.enum_values !== undefined &&
-            (!Array.isArray(v.enum_values) ||
-              v.enum_values.some((value: unknown) => typeof value !== 'string')))
-      )
+      data.some((value) => {
+        if (!value || typeof value !== 'object' || Array.isArray(value)) return true
+        const items = (value as Record<string, unknown>).enum_values
+        return (
+          items !== undefined &&
+          (!Array.isArray(items) || items.some((item: unknown) => typeof item !== 'string'))
+        )
+      })
     )
       throw Error()
     return { fields: data as WorkflowConfigField[], error: '' }
-  } catch {
+  } catch (error) {
     return {
       fields: [],
       error:
-        '安装参数格式不正确。请展开“高级 JSON 编辑”，将参数对象放在数组中；可选值须为字符串数组。'
+        error instanceof Error && !(error instanceof SyntaxError) && error.message
+          ? error.message
+          : '安装参数格式不正确。请展开“高级 JSON 编辑”，将参数对象放在数组中；可选值须为字符串数组。'
     }
   }
 })

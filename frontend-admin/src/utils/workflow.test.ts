@@ -645,6 +645,32 @@ describe('工具参数 JSON 保真', () => {
   })
 })
 
+describe('安装参数声明 JSON 保真', () => {
+  it.each([
+    ['[{"key":"threshold","type":"number","default":999.9999999999999999}]', '数值无法精确保存'],
+    [
+      String.raw`[{"key":"threshold","type":"number","default":999.99,"\u0064efault":1000}]`,
+      '重复属性'
+    ]
+  ])('定位并阻止无法原样保存的安装声明 %#', (configSchemaText, message) => {
+    const meta = { ...defaultWorkflowMeta(), configSchemaText }
+    const issues = workflowProblems([], [], meta).filter(
+      ({ code }) => code === 'CONFIG_SCHEMA' || code === 'DECLARATION'
+    )
+    expect(issues).toEqual([
+      {
+        code: 'CONFIG_SCHEMA',
+        severity: 'error',
+        objectRef: 'meta',
+        fieldPath: 'config_schema',
+        message: expect.stringContaining(message)
+      }
+    ])
+    expect(() => workflowDefinition([], [], meta)).toThrow(message)
+    expect(() => workflowYaml([], [], meta)).toThrow(message)
+  })
+})
+
 describe('validateWorkflow', () => {
   let nodes: BuilderNode[]
   let edges: BuilderEdge[]
