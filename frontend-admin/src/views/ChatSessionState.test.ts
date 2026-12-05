@@ -35,6 +35,7 @@ const mocks = vi.hoisted(() => ({
   submit: vi.fn(),
   budget: vi.fn(),
   artifacts: vi.fn(),
+  downloadTicket: vi.fn(),
   previewTicket: vi.fn(),
   goals: vi.fn(),
   collaboration: vi.fn(),
@@ -58,6 +59,7 @@ vi.mock('../api', () => ({
       pauseGoal: mocks.pauseGoal,
       goals: mocks.goals,
       artifacts: mocks.artifacts,
+      downloadTicket: mocks.downloadTicket,
       previewTicket: mocks.previewTicket,
       collaboration: mocks.collaboration
     },
@@ -129,7 +131,7 @@ describe('聊天会话原子切换', () => {
     name,
     revision: 1,
     status,
-    files: [{ file_id: name + ':file', path: name + '.txt' }]
+    files: [{ file_id: name + ':file', path: name + '.txt', format: 'txt' }]
   })
   const artifactPanel = () => wrapper.get('[id="pane-artifacts"]')
   async function openArtifacts() {
@@ -139,6 +141,53 @@ describe('聊天会话原子切换', () => {
       .trigger('click')
     await flushPromises()
   }
+  it('XLSX 可下载和引用，Markdown 可在线预览', async () => {
+    await setup()
+    const report = artifact('库存成果')
+    mocks.artifacts.mockResolvedValue([
+      {
+        ...report,
+        files: [
+          { file_id: 'sheet', path: 'inventory.xlsx', download_name: '库存.xlsx', format: 'xlsx' },
+          { file_id: 'summary', path: 'summary.md', download_name: '汇总.md', format: 'md' }
+        ]
+      }
+    ])
+    const downloadUrl = 'https://download.example/inventory'
+    const previewUrl = 'https://preview.example/summary'
+    mocks.downloadTicket.mockResolvedValue({ url: downloadUrl })
+    mocks.previewTicket.mockResolvedValue({ url: previewUrl, kind: 'markdown' })
+    const fetch = vi.fn().mockResolvedValue({ ok: true, text: async () => '## 库存汇总' })
+    vi.stubGlobal('fetch', fetch)
+    const launch = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+    try {
+      await openArtifacts()
+      const fileActions = (path: string) =>
+        artifactPanel()
+          .findAll('td .toolbar')
+          .find((row) => row.get('span').text() === path)!
+          .findAll('button')
+      const sheet = fileActions('inventory.xlsx')
+      expect(sheet.map((button) => button.text())).toEqual(['下载', '引用文件'])
+      expect(sheet[1]!.attributes('disabled')).toBeUndefined()
+      await sheet[0]!.trigger('click')
+      await flushPromises()
+      expect(mocks.downloadTicket.mock.calls).toEqual([[report.id, 'sheet']])
+      expect(launch).toHaveBeenCalledOnce()
+      expect(launch.mock.contexts[0]).toMatchObject({ href: downloadUrl, download: '库存.xlsx' })
+      expect(mocks.previewTicket).not.toHaveBeenCalled()
+
+      const preview = fileActions('summary.md').find((button) => button.text() === '预览')!
+      await preview.trigger('click')
+      await flushPromises()
+      expect(mocks.previewTicket.mock.calls).toEqual([[report.id, 'summary']])
+      expect(fetch).toHaveBeenCalledWith(previewUrl, { credentials: 'omit' })
+      expect(document.body.textContent).toContain('## 库存汇总')
+    } finally {
+      launch.mockRestore()
+      vi.unstubAllGlobals()
+    }
+  })
   it.each(['network', 'body', 'http'])(
     '预览内容%s失败说明恢复入口，手动重读原成果后恢复正文而不重发任务',
     async (failure) => {

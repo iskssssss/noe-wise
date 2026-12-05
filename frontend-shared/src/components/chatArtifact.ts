@@ -90,23 +90,10 @@ export interface ArtifactPreviewTicket {
   kind: 'html' | 'markdown' | 'text'
 }
 
-const PREVIEWABLE_FORMATS = new Set([
-  'html',
-  'htm',
-  'text/html',
-  'markdown',
-  'md',
-  'text/markdown',
-  'text',
-  'txt',
-  'plain',
-  'text/plain'
-])
+const PREVIEWABLE_FORMATS = new Set(['html', 'md', 'txt', 'csv', 'json', 'yaml', 'yml'])
 
 export function isArtifactFilePreviewable(file: ChatArtifactFile): boolean {
-  const format = file.format.trim().toLocaleLowerCase()
-  if (PREVIEWABLE_FORMATS.has(format)) return true
-  return /\.(?:html?|md|markdown|txt)$/i.test(file.path)
+  return PREVIEWABLE_FORMATS.has(file.format.toLowerCase())
 }
 
 /** 数值型业务 ID 在前端边界统一转成字符串，避免选择器和请求体隐式数值化。 */

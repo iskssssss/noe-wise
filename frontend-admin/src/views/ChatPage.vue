@@ -739,6 +739,7 @@
                   @click="download(row.id, file.file_id, file.download_name)"
                   >下载</ElButton
                 ><ElButton
+                  v-if="isArtifactFilePreviewable(file)"
                   link
                   :disabled="busy || row.status !== 'ready'"
                   @click="preview(row.id, file.file_id)"
@@ -961,6 +962,7 @@ import {
   useUnsavedChanges,
   useDrawerClose
 } from '@skillforge/shared/admin'
+import { isArtifactFilePreviewable } from '@skillforge/shared/components/chatArtifact'
 import MarkdownContent from '@skillforge/shared/components/MarkdownContent.vue'
 import {
   artifactPreviewOrigin,

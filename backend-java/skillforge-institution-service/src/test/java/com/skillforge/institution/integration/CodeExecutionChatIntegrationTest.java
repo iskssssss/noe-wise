@@ -1,5 +1,6 @@
 package com.skillforge.institution.integration;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -16,6 +17,8 @@ import com.skillforge.core.foundation.persistence.TenantMapper;
 import com.skillforge.core.foundation.persistence.TenantMemberMapper;
 import com.skillforge.core.foundation.persistence.EndUserDO;
 import com.skillforge.core.foundation.persistence.TenantMemberDO;
+import com.skillforge.institution.artifact.ArtifactMetadata;
+import com.skillforge.institution.artifact.ArtifactPublicInspection;
 import com.skillforge.institution.runtime.AgentRuntimeHostProvisioner;
 import com.skillforge.institution.execution.ProgramCodeToolHandler;
 import com.skillforge.runtime.adapter.model.provider.ModelProvider;
@@ -46,6 +49,7 @@ import com.skillforge.runtime.api.port.ExecutionBudgetPort;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import java.io.BufferedReader;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
@@ -62,9 +66,11 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.SimpleFileVisitor;
 import java.nio.file.attribute.BasicFileAttributes;
+import java.security.MessageDigest;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -79,6 +85,7 @@ import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.LockSupport;
+import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -92,6 +99,8 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.Mockito.doAnswer;
@@ -157,6 +166,9 @@ class CodeExecutionChatIntegrationTest extends AbstractIntegrationTest {
     private JdbcTemplate jdbc;
 
     @Autowired
+    private PlatformTransactionManager transactions;
+
+    @Autowired
     private PasswordEncoder passwordEncoder;
 
     @Autowired
@@ -204,6 +216,107 @@ class CodeExecutionChatIntegrationTest extends AbstractIntegrationTest {
     private final HttpClient http = HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(10))
             .build();
+
+    @Test
+    void publishedSpreadsheetIsDownloadOnlyWhileMarkdownRemainsPreviewable() throws Exception {
+        String slug = "deliverable-preview-" + SnowflakeIds.nextId();
+        String tenantId = createTenant(tenantMapper, planMapper, slug);
+        String artifact = java.util.UUID.randomUUID().toString();
+        byte[] spreadsheet;
+        try (var workbook = new XSSFWorkbook(); var output = new ByteArrayOutputStream()) {
+            workbook.createSheet("库存").createRow(0).createCell(0).setCellValue(42);
+            workbook.write(output);
+            spreadsheet = output.toByteArray();
+        }
+        byte[] markdown = "# 库存说明\n\n共 42 件。\n".getBytes(StandardCharsets.UTF_8);
+        TenantContext.setTenantId(tenantId);
+        try {
+            createMember(tenantId, "preview-admin");
+            seedPublishedPreviewFiles(Long.parseLong(tenantId), createEndUser(tenantId), artifact, spreadsheet, markdown);
+        } finally {
+            TenantContext.clear();
+        }
+        String token = login(slug, "preview-admin");
+        String path = "/api/v1/chat/deliverables/";
+        var sheet = Map.<String, Object>of("id", "preview-revision", "file_id", artifact + ":inventory.xlsx");
+        var rejection = json(send(token, path + "preview-ticket", "POST", sheet), 422);
+        assertEquals("DELIVERABLE_PREVIEW_UNSUPPORTED", rejection.path("code").asText());
+        assertTrue(rejection.path("data").isNull());
+
+        var download = json(send(token, path + "download-ticket", "POST", sheet), 200);
+        assertEquals("file", download.path("kind").asText());
+        var downloaded = readDeliverableTicket(download);
+        assertEquals(200, downloaded.statusCode());
+        assertEquals("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                downloaded.headers().firstValue("Content-Type").orElseThrow());
+        assertArrayEquals(spreadsheet, downloaded.body());
+
+        var report = Map.<String, Object>of("id", "preview-revision", "file_id", artifact + ":report.md");
+        var preview = json(send(token, path + "preview-ticket", "POST", report), 200);
+        assertEquals("markdown", preview.path("kind").asText());
+        var previewed = readDeliverableTicket(preview);
+        assertEquals(200, previewed.statusCode());
+        assertArrayEquals(markdown, previewed.body());
+    }
+
+    /** 固定已发布状态，测试从真实机构登录开始覆盖当前权限、票据和完整性读取。 */
+    private void seedPublishedPreviewFiles(long tenant, long user, String artifact, byte[] spreadsheet, byte[] markdown)
+            throws Exception {
+        String session = Long.toString(SnowflakeIds.nextId());
+        String run = "preview-run", revision = "preview-revision";
+        long agent = SnowflakeIds.nextId();
+        var directory = Files.createDirectories(ARTIFACT_ROOT.resolve("ready").resolve(Long.toString(tenant)).resolve(artifact));
+        Files.write(directory.resolve("inventory.xlsx"), spreadsheet);
+        Files.write(directory.resolve("report.md"), markdown);
+        var digest = MessageDigest.getInstance("SHA-256");
+        var files = List.of(new ArtifactMetadata.File("inventory.xlsx", spreadsheet.length, HexFormat.of().formatHex(digest.digest(spreadsheet))),
+                new ArtifactMetadata.File("report.md", markdown.length, HexFormat.of().formatHex(digest.digest(markdown))));
+        String manifest = objectMapper.writeValueAsString(files);
+        String hash = HexFormat.of().formatHex(digest.digest(manifest.getBytes(StandardCharsets.UTF_8)));
+        String inputHash = HexFormat.of().formatHex(digest.digest("[]".getBytes(StandardCharsets.UTF_8)));
+        new TransactionTemplate(transactions).executeWithoutResult(status -> {
+            jdbc.queryForObject("SELECT set_config('app.tenant_id', ?, true)", String.class, Long.toString(tenant));
+            jdbc.update("INSERT INTO nw_agents(id,agent_key,tenant_id,name,status,published_at) VALUES(?,?,?,'成果预览','published',now())",
+                    agent, "preview-" + agent, tenant);
+            jdbc.update("INSERT INTO nw_chat_sessions(id,session_id,tenant_id,end_user_id,agent_id,origin_kind,actor_ref,responsibility_ref)"
+                    + " VALUES(?,?,?,?,?,'native',?,?)", SnowflakeIds.nextId(), session, tenant, user, agent, "end_user:" + user, "tenant:" + tenant);
+            jdbc.update("INSERT INTO nw_execution_artifacts(id,tenant_id,session_id,run_id,invocation_id,type,name,size,sha256,manifest,inputs_sha256,created_at,expires_at,status)"
+                    + " VALUES(?,?,?,?,'preview-invocation','file','库存',?,?,?::jsonb,?,now(),now()+interval '1 day','ready')",
+                    artifact, tenant, session, run, spreadsheet.length + markdown.length, hash, manifest, inputHash);
+            jdbc.update("INSERT INTO nw_task_output_plans(tenant_id,run_id,session_id,owner_session_id,run_identity,state,plan)"
+                    + " VALUES(?,?,?,?,'{}','finalized','{}')", tenant, run, session, session);
+            jdbc.update("INSERT INTO nw_task_results(tenant_id,run_id,session_id,status) VALUES(?,?,?,'pending')", tenant, run, session);
+            jdbc.update("INSERT INTO nw_deliverables(tenant_id,id,session_id,logical_key) VALUES(?,'preview-result',?,'inventory')", tenant, session);
+            jdbc.update("INSERT INTO nw_deliverable_revisions(tenant_id,id,deliverable_id,revision_no,run_id,title,kind,fingerprint,change_type)"
+                    + " VALUES(?,?,'preview-result',1,?,'库存','document',?,'new')", tenant, revision, run, hash);
+            for (var file : files) {
+                String fileId = artifact + ":" + file.path();
+                boolean isMarkdown = file.path().endsWith(".md");
+                String format = isMarkdown ? "md" : "xlsx";
+                jdbc.update("INSERT INTO nw_execution_artifact_files(tenant_id,id,artifact_id,path,size,sha256,expires_at)"
+                        + " VALUES(?,?,?,?,?,?,now()+interval '1 day')", tenant, fileId, artifact, file.path(), file.size(), file.sha256());
+                jdbc.update("INSERT INTO nw_execution_artifact_public_inspections(tenant_id,artifact_id,path,size,sha256,scope_digest,policy_version)"
+                        + " VALUES(?,?,?,?,?,?,?)", tenant, artifact, file.path(), file.size(), file.sha256(), inputHash, ArtifactPublicInspection.POLICY_VERSION);
+                jdbc.update("INSERT INTO nw_deliverable_representations(tenant_id,id,revision_id,role,format,primary_preview)"
+                        + " VALUES(?,?,?,?,?,?)", tenant, format, revision, isMarkdown ? "source" : "export", format, isMarkdown);
+                jdbc.update("INSERT INTO nw_deliverable_representation_files VALUES(?,?,?,?,?,0)",
+                        tenant, format, fileId, file.path(), file.path());
+            }
+            jdbc.update("INSERT INTO nw_task_result_deliverables VALUES(?,?,?,0)", tenant, run, revision);
+            jdbc.update("UPDATE nw_deliverables SET current_revision_id=? WHERE tenant_id=? AND id='preview-result'", revision, tenant);
+            jdbc.update("UPDATE nw_task_results SET status='published',published_at=now() WHERE tenant_id=? AND run_id=?", tenant, run);
+        });
+    }
+
+    private HttpResponse<byte[]> readDeliverableTicket(JsonNode ticket) throws Exception {
+        URI issued = URI.create(ticket.path("url").asText());
+        assertEquals("/api/v1/chat/deliverable-content/detail", issued.getRawPath());
+        assertTrue(issued.getRawQuery().startsWith("ticket="));
+        // 随机 Spring 端口只在启动后可读，沿原路由和原签名读取本测试宿主。
+        URI uri = URI.create(baseUrl() + issued.getRawPath() + "?" + issued.getRawQuery());
+        return http.send(HttpRequest.newBuilder(uri).timeout(Duration.ofSeconds(10)).GET().build(),
+                HttpResponse.BodyHandlers.ofByteArray());
+    }
 
     /** 不跳过真实Node RPC：测试Tool别名只转接真实Handler，子调用沿实际Runtime授权与账本。 */
     @Test

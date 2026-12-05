@@ -3,6 +3,7 @@ package com.skillforge.institution.artifact;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.skillforge.common.context.TenantContext;
 import com.skillforge.common.context.ChannelContext;
+import com.skillforge.core.shared.exception.ApiException;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.Instant;
@@ -10,6 +11,7 @@ import java.util.*;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 
 /** 票据绑定精确发布版本；签名和过期时间不能替代使用时的当前权限。 */
@@ -30,7 +32,13 @@ public final class DeliverableAccess {
     public Map<String,String> ticket(String revision,String file,boolean preview) {
         access.requireConfiguration();String tenant=access.tenant();
         var grant=reader.file(tenant,revision,file);access.authorizeCurrent(tenant,grant.sessionId());access.authorizeArtifactCurrent(tenant,grant.artifact());
-        String kind=preview?("html".equals(grant.format())?"html":"md".equals(grant.format())?"markdown":"text"):"file";
+        String kind = preview ? switch (grant.format()) {
+            case "html" -> "html";
+            case "md" -> "markdown";
+            case "txt", "csv", "json", "yaml", "yml" -> "text";
+            default -> throw new ApiException(HttpStatus.UNPROCESSABLE_ENTITY,
+                    "DELIVERABLE_PREVIEW_UNSUPPORTED", "此文件格式仅支持下载", false);
+        } : "file";
         String channel=ChannelContext.getChannelId(),member=channel==null?access.member():null;
         var claim=new Claim("deliverable.v1",tenant,member,channel,revision,file,grant.representationId(),kind,
                 Instant.now().plusSeconds(preview?previewSeconds:downloadSeconds).getEpochSecond(),UUID.randomUUID().toString(),
@@ -63,7 +71,7 @@ public final class DeliverableAccess {
                     access.authorizeRequester(claim.tenant(),grant.sessionId(),claim.member(),claim.channel());
                     if(claim.channel()!=null)access.authorizeEndUserRequester(claim.tenant(),grant.sessionId(),claim.channel(),claim.endUser());
                     access.authorizeArtifactRequester(claim.tenant(),grant.artifact(),claim.member(),claim.channel());
-                } catch(com.skillforge.core.shared.exception.ApiException|SecurityException revoked) {
+                } catch(ApiException|SecurityException revoked) {
                     audit(claim,"revoked",remoteIp);throw revoked;
                 }
                 audit(claim,"used",remoteIp);
