@@ -143,11 +143,11 @@
       已提供“开始 → 结束”作为可修改的流程起点；可按需添加业务节点后再校验和发布。
     </p>
     <FeedbackNotice
-      v-if="error || loadError"
-      :title="error || loadError"
+      v-if="error || loadError || publicationHistoryError"
+      :title="error || loadError || publicationHistoryError"
       :closable="false"
       type="error"
-    /><ElTabs v-model="activeTab" class="workflow-tabs" @tab-change="loadPublications"
+    /><ElTabs v-model="activeTab" class="workflow-tabs"
       ><ElTabPane label="流程设计" name="design"
         ><div class="workflow-design-tools">
           <ElSelect
@@ -595,8 +595,23 @@
           ></ElTable
         ></ElTabPane
       ><ElTabPane label="发布历史" name="history">
-        <ElButton :disabled="busy" @click="loadPublications('history')">刷新历史</ElButton>
-        <ElTable :data="publications" row-key="definitionVersionId" empty-text="尚无发布记录">
+        <ElButton
+          :disabled="busy"
+          :loading="publicationHistory.loading.value"
+          @click="loadPublications"
+          >刷新历史</ElButton
+        >
+        <ElTable
+          :data="publications"
+          row-key="definitionVersionId"
+          :empty-text="
+            publicationHistory.loading.value
+              ? '正在读取发布历史'
+              : publicationHistoryError
+                ? '发布历史读取失败'
+                : '尚无发布记录'
+          "
+        >
           <ElTableColumn prop="definitionVersion" label="发布修订" width="110" />
           <ElTableColumn prop="createdAt" label="发布时间" min-width="190"
             ><template #default="{ row }">{{
@@ -605,7 +620,11 @@
           >
           <ElTableColumn label="生效状态" width="120"
             ><template #default="{ row }">{{
-              row.current ? '当前发布' : '历史发布'
+              row.current
+                ? publicationHistory.loading.value || publicationHistoryError
+                  ? '待核对'
+                  : '当前发布'
+                : '历史发布'
             }}</template></ElTableColumn
           >
           <ElTableColumn label="操作" width="200"
@@ -1832,6 +1851,7 @@ async function acceptPublication(
       return
     }
     notifyWorkflowPublished(owner)
+    refreshHistoryAfterPublication()
     const fresh = await reload()
     if (
       pageDisposed ||
@@ -2080,8 +2100,10 @@ async function publish() {
       noticeIdentity === auth.identityVersion &&
       noticeId === workflowId.value &&
       route.params.workflowId === noticeId
-    )
+    ) {
       notifyWorkflowPublished(noticeOwner)
+      refreshHistoryAfterPublication()
+    }
     publishedSnapshot.value = snapshot()
     message.success('工作流已发布')
     const value = await reload()
@@ -2113,8 +2135,31 @@ async function refreshDraft() {
       )
   })
 }
-const publications = ref<WorkflowPublication[]>([]),
-  publicationDetail = ref<WorkflowPublicationDetail>(),
+const publicationHistory = useResource(
+  (signal) => api.workflowDrafts.history(String(route.params.workflowId), { signal }),
+  [] as WorkflowPublication[]
+)
+const publications = computed(() => publicationHistory.data.value ?? [])
+const publicationHistoryError = computed(() =>
+  publicationHistory.error.value ? `发布历史未刷新。${publicationHistory.error.value}` : ''
+)
+function resetPublicationHistory() {
+  publicationHistory.invalidate()
+  publicationHistory.data.value = []
+  publicationHistory.error.value = ''
+}
+watch(
+  [
+    () => route.params.workflowId,
+    installOwner,
+    () => auth.sessionIdentity,
+    () => auth.identityVersion,
+    () => auth.user?.permissions.includes('foundation.workflows.read')
+  ],
+  resetPublicationHistory,
+  { flush: 'sync' }
+)
+const publicationDetail = ref<WorkflowPublicationDetail>(),
   publicationOpen = ref(false)
 const testOpen = ref(
   window.history.state?.workflowTestResume === route.params.workflowId && !!route.params.workflowId
@@ -2199,20 +2244,25 @@ const testPublications = computed(() =>
       label: '发布版本 ' + value.definitionVersion
     }))
 )
-async function openTest() {
+function openTest() {
   testOpen.value = true
-  if (!draft.value) return
-  const id = workflowId.value
-  await run(async () => {
-    const values = await api.workflowDrafts.history(id)
-    if (id === workflowId.value) publications.value = values
-  })
+  void loadPublications()
 }
-async function loadPublications(tab: string | number) {
-  if (tab !== 'history' || !draft.value) return
-  await run(async () => {
-    publications.value = await api.workflowDrafts.history(draft.value!.workflowId)
-  })
+async function loadPublications() {
+  if (
+    draft.value?.workflowId !== route.params.workflowId ||
+    !draft.value ||
+    !auth.user?.permissions.includes('foundation.workflows.read')
+  )
+    return
+  await publicationHistory.reload()
+}
+watch([activeTab, () => draft.value?.workflowId], ([tab]) => {
+  if (tab === 'history') void loadPublications()
+})
+function refreshHistoryAfterPublication() {
+  if (activeTab.value === 'history') void loadPublications()
+  else resetPublicationHistory()
 }
 async function viewPublication(value: WorkflowPublication) {
   await run(async () => {

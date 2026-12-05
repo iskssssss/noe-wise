@@ -668,6 +668,43 @@ describe('工作流布局保存与恢复', () => {
       mocks.saveAndPublish.mock.invocationCallOrder[0]!
     )
   })
+  it.each([false, true])(
+    '停留在发布历史时，保存并发布后核对当前版本，历史暂不可读=%s',
+    async (historyUnavailable) => {
+      useConnectedGroup()
+      const previous = { definitionVersionId: '9', definitionVersion: 1, current: true }
+      mocks.history.mockResolvedValueOnce([previous]).mockResolvedValue([
+        { definitionVersionId: '11', definitionVersion: 2, current: true },
+        { ...previous, current: false }
+      ])
+      wrapper = mount(WorkflowDetailPage, { attachTo: document.body })
+      await flushPromises()
+      ;(wrapper.vm as unknown as { meta: { displayName: string } }).meta.displayName = '修订二'
+      await wrapper.get('#tab-history').trigger('click')
+      await flushPromises()
+      const history = wrapper.get('#pane-history')
+      expect(history.get('tbody tr').text()).toContain('当前发布')
+      if (historyUnavailable) mocks.history.mockRejectedValueOnce(new Error('历史读取中断'))
+      await button('保存并发布').trigger('click')
+      await flushPromises()
+      expect(mocks.history).toHaveBeenCalledTimes(2)
+      expect(wrapper.text()).not.toContain('保存并发布结果尚未确认')
+      if (historyUnavailable) {
+        expect(history.get('tbody tr').text()).toContain('待核对')
+        expect(history.text()).not.toContain('当前发布')
+        expect(document.body.textContent).toContain('发布历史未刷新')
+        await button('刷新历史').trigger('click')
+        await flushPromises()
+        expect(mocks.history).toHaveBeenCalledTimes(3)
+        expect(document.body.textContent).not.toContain('发布历史未刷新')
+      }
+      expect(mocks.saveAndPublish).toHaveBeenCalledOnce()
+      expect(history.findAll('tbody tr').map((row) => row.text())).toEqual([
+        expect.stringMatching(/2.*当前发布/),
+        expect.stringMatching(/1.*历史发布/)
+      ])
+    }
+  )
   it('取消保存并发布后保留本地修改，不写入草稿和布局', async () => {
     useConnectedGroup()
     const current = await mocks.get()
@@ -764,6 +801,11 @@ describe('工作流布局保存与恢复', () => {
     wrapper = mount(WorkflowDetailPage, { attachTo: document.body })
     await flushPromises()
     expect(wrapper.text()).toContain(command.request_id)
+    mocks.history
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([{ definitionVersionId: '11', definitionVersion: 1, current: true }])
+    await wrapper.get('#tab-history').trigger('click')
+    await flushPromises()
     mocks.get.mockResolvedValue({
       ...value,
       revision: 2,
@@ -792,6 +834,8 @@ describe('工作流布局保存与恢复', () => {
     await flushPromises()
     expect(wrapper.text()).not.toContain(command.request_id)
     expect(mocks.saveAndPublish).toHaveBeenCalledTimes(1)
+    expect(mocks.history).toHaveBeenCalledTimes(2)
+    expect(wrapper.get('#pane-history').get('tbody tr').text()).toContain('当前发布')
   })
 
   it('刷新后自动核对原发布并恢复已保存草稿，不重复发送发布', async () => {
@@ -2220,6 +2264,12 @@ describe('工作流布局保存与恢复', () => {
     mocks.publish.mockResolvedValue({ definitionVersionId: 11 })
     wrapper = mount(WorkflowDetailPage, { attachTo: document.body })
     await flushPromises()
+    let finishOldHistory!: (value: unknown) => void
+    mocks.history
+      .mockImplementationOnce(() => new Promise((resolve) => (finishOldHistory = resolve)))
+      .mockResolvedValueOnce([{ definitionVersionId: '11', definitionVersion: 2, current: true }])
+    await wrapper.get('#tab-history').trigger('click')
+    await flushPromises()
     mocks.get.mockRejectedValueOnce(new Error('发布结果读取失败'))
     const publish = wrapper.findAllComponents(ElButton).find((button) => button.text() === '发布')!
     await publish.trigger('click')
@@ -2228,6 +2278,10 @@ describe('工作流布局保存与恢复', () => {
     expect(
       Array.from(document.body.querySelectorAll('.el-message__content')).at(-1)?.textContent
     ).toContain('发布结果读取失败')
+    expect(mocks.history.mock.calls[0]![1].signal.aborted).toBe(true)
+    finishOldHistory([{ definitionVersionId: '9', definitionVersion: 1, current: true }])
+    await flushPromises()
+    expect(wrapper.get('#pane-history').get('tbody tr').text()).toMatch(/2.*当前发布/)
     expect(publish.props('disabled')).toBe(true)
     await publish.trigger('click')
     await flushPromises()

@@ -364,7 +364,7 @@ export function createWorkflowDraftApi({ get, post, put }: WorkflowDraftHttp) {
         `/builder/workflows/draft?workflowId=${encodeURIComponent(workflowId)}`,
         opts
       ).then(draftFromWire),
-    history: (workflowId: string) =>
+    history: (workflowId: string, opts?: RequestOptions) =>
       get<{
         items: Array<{
           definition_version_id: string | number
@@ -373,20 +373,21 @@ export function createWorkflowDraftApi({ get, post, put }: WorkflowDraftHttp) {
           created_at: string
           current: boolean
         }>
-      }>(`/builder/workflows/history?workflowId=${encodeURIComponent(workflowId)}`).then((result) =>
-        result.items.map((item) => ({
-          definitionVersionId: catalogDecimalIdentity(
-            item.definition_version_id,
-            'definition_version_id'
-          ),
-          definitionVersion: item.definition_version,
-          capabilityVersionId:
-            item.capability_version_id === null || item.capability_version_id === undefined
-              ? null
-              : catalogDecimalIdentity(item.capability_version_id, 'capability_version_id'),
-          createdAt: item.created_at,
-          current: item.current
-        }))
+      }>(`/builder/workflows/history?workflowId=${encodeURIComponent(workflowId)}`, opts).then(
+        (result) =>
+          result.items.map((item) => ({
+            definitionVersionId: catalogDecimalIdentity(
+              item.definition_version_id,
+              'definition_version_id'
+            ),
+            definitionVersion: item.definition_version,
+            capabilityVersionId:
+              item.capability_version_id === null || item.capability_version_id === undefined
+                ? null
+                : catalogDecimalIdentity(item.capability_version_id, 'capability_version_id'),
+            createdAt: item.created_at,
+            current: item.current
+          }))
       ),
     publicationDetail: (
       workflowId: string,
