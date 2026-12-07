@@ -1386,3 +1386,48 @@ it('未查到草稿回执时保持未知并阻止再次写入', async () => {
   expect(sessionStorage.getItem(key)).not.toBeNull()
   expect(mocks.saveWithReceipt).not.toHaveBeenCalled()
 })
+
+it('团队旧修订保存被拒绝后保留草稿，重读成功才能用新修订保存', async () => {
+  mocks.saveWithReceipt.mockRejectedValueOnce(
+    new HttpClientError({
+      status: 409,
+      code: 'TEAM_DRAFT_SAVE_REJECTED',
+      userMessage: '当前状态不允许此操作'
+    })
+  )
+  await open()
+  await click('编辑')
+  const drawer = wrapper.findComponent(ElDrawer)
+  const description = drawer.findAllComponents(ElInput)[1]!
+  await description.setValue('本地编辑')
+  await click('保存')
+  expect(description.props('modelValue')).toBe('本地编辑')
+  expect(button('保存').props('disabled')).toBe(true)
+  expect(button('保存并发布').props('disabled')).toBe(true)
+  expect(mocks.saveReceipt).not.toHaveBeenCalled()
+  expect(sessionStorage.length).toBe(0)
+
+  mocks.confirm.mockResolvedValueOnce(false)
+  await click('重新读取团队配置')
+  expect(mocks.list).toHaveBeenCalledOnce()
+  expect(description.props('modelValue')).toBe('本地编辑')
+
+  mocks.list.mockRejectedValueOnce(new Error('读取失败'))
+  await click('重新读取团队配置')
+  expect(description.props('modelValue')).toBe('本地编辑')
+  expect(button('保存').props('disabled')).toBe(true)
+
+  const latest = { ...team, name: '同事更新后的团队', revision: 5 }
+  mocks.list.mockResolvedValue([latest])
+  await click('重新读取团队配置')
+  expect(drawer.findAllComponents(ElInput)[0]!.props('modelValue')).toBe(latest.name)
+  expect(description.props('modelValue')).toBe(team.description)
+  expect(mocks.saveWithReceipt).toHaveBeenCalledOnce()
+  await description.setValue('本地编辑')
+  await click('保存')
+  expect(mocks.saveWithReceipt).toHaveBeenLastCalledWith(
+    expect.any(String),
+    team.id,
+    expect.objectContaining({ revision: 5, name: latest.name, description: '本地编辑' })
+  )
+})

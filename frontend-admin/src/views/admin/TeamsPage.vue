@@ -141,6 +141,13 @@
           >核对原操作</ElButton
         >
       </section>
+      <div v-if="draftRevisionConflict" class="admin-field-help">
+        <p role="status">团队配置已更新。本次保存未生效，你的编辑仍在下方。</p>
+        <ElButton v-if="can('foundation.teams.read')" :disabled="locked" @click="reloadDraft"
+          >重新读取团队配置</ElButton
+        >
+        <p v-else>请先复制需要保留的编辑，再联系管理员读取最新配置。</p>
+      </div>
       <ElForm
         ref="formRef"
         :model="form"
@@ -304,7 +311,11 @@
           type="primary"
           :loading="busy"
           :disabled="
-            writeLocked || !members.length || !form.primary_agent_id || memberConflictBlocksSave
+            writeLocked ||
+            draftRevisionConflict ||
+            !members.length ||
+            !form.primary_agent_id ||
+            memberConflictBlocksSave
           "
           @click="save"
           >{{ stoppingTeam ? '保存并停用' : '保存' }}</ElButton
@@ -322,6 +333,7 @@
           :loading="busy"
           :disabled="
             writeLocked ||
+            draftRevisionConflict ||
             !members.length ||
             !form.primary_agent_id ||
             stoppingTeam ||
@@ -379,6 +391,7 @@ const owner = computed(() =>
 )
 type DraftOperation = { requestId: string; teamId: string | null; expectedRevision: number }
 const draftPending = shallowRef<DraftOperation>()
+const draftRevisionConflict = ref(false)
 const draftStorageError = ref('')
 const draftStorageKey = (subject: string) => `skillforge.team-draft.${subject}`
 const storageError = ref('')
@@ -694,6 +707,7 @@ watch(
     memberSearch.value = ''
     open.value = false
     editing.value = undefined
+    draftRevisionConflict.value = false
     editorEpoch++
     memberSelectionTouched.value = false
     autoMember.value = ''
@@ -731,25 +745,53 @@ watch(members, (list) => {
 async function edit(row?: Team) {
   if (writeLocked.value) return
   await run(async () => {
-    memberSearch.value = ''
-    editorEpoch++
-    directorySession = getSessionId()
-    lastForegroundRead = 0
-    memberSelectionTouched.value = false
-    autoMember.value = ''
-    editing.value = row
-    Object.assign(form, {
-      revision: row?.revision ?? 0,
-      name: row?.name ?? '',
-      description: row?.description ?? '',
-      status: row?.status ?? 'draft',
-      members: [],
-      primary_agent_id: row?.primary_agent_id ?? ''
-    })
-    members.value = row?.members.map((a) => a.agent_id) ?? []
-    saved.value = snapshot()
-    open.value = true
-    void loadAgents()
+    fillDraft(row)
+  })
+}
+function fillDraft(row?: Team) {
+  memberSearch.value = ''
+  editorEpoch++
+  directorySession = getSessionId()
+  lastForegroundRead = 0
+  memberSelectionTouched.value = false
+  autoMember.value = ''
+  draftRevisionConflict.value = false
+  editing.value = row
+  Object.assign(form, {
+    revision: row?.revision ?? 0,
+    name: row?.name ?? '',
+    description: row?.description ?? '',
+    status: row?.status ?? 'draft',
+    members: [],
+    primary_agent_id: row?.primary_agent_id ?? ''
+  })
+  members.value = row?.members.map((a) => a.agent_id) ?? []
+  saved.value = snapshot()
+  open.value = true
+  void loadAgents()
+}
+async function reloadDraft() {
+  const original = editing.value
+  if (!draftRevisionConflict.value || !original || locked.value || !can('foundation.teams.read'))
+    return
+  const identity = pageIdentity.value
+  await run(async () => {
+    if (
+      dirty.value &&
+      !(await confirm({
+        title: '重新读取团队配置',
+        content: '读取成功后会用最新团队配置替换当前表单。请先复制需要保留的编辑。',
+        confirmText: '放弃编辑并重新读取'
+      }))
+    )
+      return
+    if (disposed || identity !== pageIdentity.value) return
+    const list = await reload()
+    if (!list || disposed || identity !== pageIdentity.value || !open.value) return
+    const latest = list.find((team) => team.id === original.id)
+    if (!latest || latest.revision <= original.revision)
+      throw Error('尚未读取到该团队的最新配置，当前编辑已保留。')
+    fillDraft(latest)
   })
 }
 async function loadAgents() {
@@ -824,7 +866,7 @@ async function restoreLogin() {
   })
 }
 async function save() {
-  if (writeLocked.value || memberConflictBlocksSave.value) return
+  if (writeLocked.value || draftRevisionConflict.value || memberConflictBlocksSave.value) return
   const identity = pageIdentity.value,
     subject = owner.value
   await run(async () => {
@@ -868,11 +910,16 @@ async function save() {
         return
       }
       if (cause instanceof HttpClientError && cause.code === 'TEAM_DRAFT_SAVE_REJECTED') {
+        if (operation.teamId && cause.status === 409) draftRevisionConflict.value = true
         try {
           sessionStorage.removeItem(draftStorageKey(subject))
           draftPending.value = undefined
         } catch {
           draftStorageError.value = '无法清除原草稿保存记录，请恢复浏览器存储后重新核对。'
+        }
+        if (draftRevisionConflict.value) {
+          cause.claimFeedback()
+          return
         }
         requireLogin(cause, '保存')
       }
@@ -1059,6 +1106,7 @@ async function acceptReceipt(
 async function saveAndPublish() {
   if (
     writeLocked.value ||
+    draftRevisionConflict.value ||
     !canSaveAndPublish.value ||
     stoppingTeam.value ||
     incompatibleMembers.value.length
