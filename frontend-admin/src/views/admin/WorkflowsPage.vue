@@ -22,17 +22,24 @@
         /><ElOption label="已归档" value="archived" />
       </ElSelect>
       <ElButton :loading="loading" @click="reload">刷新</ElButton>
-      <span class="admin-muted" role="status">{{ filtered.length }} 项工作流</span>
+      <span v-if="data" class="admin-muted" role="status">{{ filtered.length }} 项工作流</span>
     </div>
+    <p v-if="error && data" class="admin-muted" role="status">
+      工作流列表刷新失败，以下保留上次读取的结果。
+    </p>
     <ElTable
       table-layout="auto"
       :data="filtered"
       v-loading="loading"
       stripe
       :empty-text="
-        query || status
-          ? '没有匹配的工作流，请调整筛选条件'
-          : '尚无工作流，新建后添加节点并连接处理步骤'
+        !data
+          ? loading
+            ? '正在读取工作流…'
+            : '工作流列表尚未读取成功，请点击刷新重试'
+          : query.trim() || status
+            ? '没有匹配的工作流，请调整筛选条件'
+            : '尚无工作流，新建后添加节点并连接处理步骤'
       "
       ><ElTableColumn min-width="190" prop="name" label="工作流"
         ><template #default="{ row }"
