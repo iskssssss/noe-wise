@@ -1968,21 +1968,17 @@ async function save() {
     if (!(await validateConfiguration())) return
     if (!form.name.trim()) throw Error('请输入名称')
     const submitted = JSON.stringify(form)
-    const { delegation_config, ...configuration } = currentConfiguration()
-    const previous = saved.value
-      ? (JSON.parse(saved.value) as Pick<typeof form, 'delegation_config'>).delegation_config
-      : undefined
-    const delegationChanged =
-      !previous ||
-      delegation_config.enabled !== previous.enabled ||
-      delegation_config.target_agent_ids.length !== previous.target_agent_ids.length ||
-      delegation_config.target_agent_ids.some(
-        (target, index) => target !== previous.target_agent_ids[index]
-      )
-    await api.agents.update(
-      id.value,
-      delegationChanged ? { ...configuration, delegation_config } : configuration
-    )
+    const previous = JSON.parse(saved.value) as typeof form
+    const patch: Partial<AgentSaveAndPublishCommand['payload']> = {}
+    for (const field of ['name', 'role_description', 'system_prompt', 'model_config_id'] as const) {
+      if (form[field] !== previous[field]) patch[field] = form[field]
+    }
+    for (const field of ['execution_config', 'delegation_config'] as const) {
+      if (JSON.stringify(form[field]) !== JSON.stringify(previous[field]))
+        Object.assign(patch, { [field]: form[field] })
+    }
+    if (form.memory !== previous.memory) patch.config = currentConfiguration().config
+    await api.agents.update(id.value, patch)
     saved.value = submitted
     refreshRequired.value = true
     if (agent.value) agent.value.has_draft_changes = true

@@ -2275,7 +2275,9 @@ describe('按挂载类型加载实际关联', () => {
 })
 
 describe('能力挂载关联一致性', () => {
-  it('业务模型额度采用新 wire 字段，清空后继承而不是填入前端默认值', async () => {
+  it('只保存改动的运行预算整块，清空全部预算后恢复继承', async () => {
+    const original = await mocks.get()
+    mocks.get.mockResolvedValue({ ...original, execution_config: { max_tool_calls: 11 } })
     const wrapper = mount(AgentManagePage, { attachTo: document.body })
     wrappers.push(wrapper)
     await flushPromises()
@@ -2286,43 +2288,51 @@ describe('能力挂载关联一致性', () => {
     await flushPromises()
     await wrapper.get('.el-collapse-item__header').trigger('click')
     await flushPromises()
-    const fields = wrapper.findAllComponents(ElInputNumber)
+    const budget = (label: string) =>
+      wrapper
+        .findAllComponents(ElFormItem)
+        .find((item) => item.props('label') === label)!
+        .getComponent(ElInputNumber)
     expect(wrapper.text()).toContain('继承场景与角色默认额度，任务受理时冻结')
-    fields[0]!.vm.$emit('update:modelValue', 7)
+    budget('业务模型调用次数').vm.$emit('update:modelValue', 7)
     await flushPromises()
+    const execution_config = { max_business_model_calls: 7, max_tool_calls: 11 }
     mocks.get.mockResolvedValueOnce({
-      id: 'agent-1',
-      name: '客服',
-      model_config_id: 'model-1',
-      system_prompt: '按机构规则协助客户',
-      status: 'published',
-      published_revision: 2,
-      has_draft_changes: true,
-      mounts: [],
-      execution_config: { max_business_model_calls: 7 },
-      delegation_config: { enabled: false, target_agent_ids: [] }
+      ...original,
+      execution_config
     })
     await button(wrapper, '保存草稿').trigger('click')
     await flushPromises()
-    expect(mocks.update).toHaveBeenLastCalledWith(
-      'agent-1',
-      expect.objectContaining({ execution_config: { max_business_model_calls: 7 } })
-    )
-    expect(mocks.update.mock.calls.at(-1)![1].execution_config).not.toHaveProperty('max_iterations')
-    wrapper.findAllComponents(ElInputNumber)[0]!.vm.$emit('update:modelValue', undefined)
+    expect.soft(mocks.update).toHaveBeenLastCalledWith('agent-1', { execution_config })
+    budget('业务模型调用次数').vm.$emit('update:modelValue', undefined)
+    budget('最大工具调用次数').vm.$emit('update:modelValue', undefined)
     await flushPromises()
     await button(wrapper, '保存草稿').trigger('click')
     await flushPromises()
     expect(mocks.update).toHaveBeenCalledTimes(2)
-    expect(JSON.parse(JSON.stringify(mocks.update.mock.calls.at(-1)![1].execution_config))).toEqual(
-      {}
-    )
+    expect(JSON.parse(JSON.stringify(mocks.update.mock.lastCall?.[1]))).toEqual({
+      execution_config: {}
+    })
   })
-  it('已发布智能体继续保存同一身份的工作草稿', async () => {
+  it('从旧详情只保存名称后保留其他会话更新的角色描述', async () => {
+    const original = { ...(await mocks.get()), role_description: '原角色说明' }
+    let stored = original
+    mocks.get.mockImplementation(async () => stored)
+    mocks.update.mockImplementation(async (_id, patch) => {
+      stored = { ...stored, ...patch }
+      return stored
+    })
     const wrapper = mount(AgentManagePage, { attachTo: document.body })
     wrappers.push(wrapper)
     await flushPromises()
     expect(wrapper.text()).not.toContain('创建新修订')
+    const role = () =>
+      wrapper
+        .findAllComponents(ElFormItem)
+        .find((item) => item.props('label') === '角色描述')!
+        .getComponent(ElInput)
+    expect(role().props('modelValue')).toBe('原角色说明')
+    stored = { ...stored, role_description: '另一会话保存的角色说明' }
     wrapper
       .findAllComponents(ElInput)
       .find((input) => input.props('modelValue') === '客服')!
@@ -2330,10 +2340,30 @@ describe('能力挂载关联一致性', () => {
     await flushPromises()
     await button(wrapper, '保存草稿').trigger('click')
     await flushPromises()
-    expect(mocks.update).toHaveBeenCalledWith(
-      'agent-1',
-      expect.objectContaining({ name: '客服更新' })
-    )
+    expect.soft(mocks.update).toHaveBeenCalledExactlyOnceWith('agent-1', { name: '客服更新' })
+    expect(role().props('modelValue')).toBe('另一会话保存的角色说明')
+  })
+  it('关闭自动提取记忆时提交完整通用配置并保留其他值', async () => {
+    const original = await mocks.get()
+    mocks.get.mockResolvedValue({
+      ...original,
+      config: { locale: 'zh-CN', memory: { retention: 'reviewed', automatic_extraction: true } }
+    })
+    const wrapper = mount(AgentManagePage, { attachTo: document.body })
+    wrappers.push(wrapper)
+    await flushPromises()
+    const memory = wrapper
+      .findAllComponents(ElFormItem)
+      .find((item) => item.props('label') === '自动提取记忆')!
+      .getComponent(ElSwitch)
+    expect(memory.props('modelValue')).toBe(true)
+    memory.vm.$emit('update:modelValue', false)
+    await flushPromises()
+    await button(wrapper, '保存草稿').trigger('click')
+    await flushPromises()
+    expect(mocks.update).toHaveBeenCalledExactlyOnceWith('agent-1', {
+      config: { locale: 'zh-CN', memory: { retention: 'reviewed', automatic_extraction: false } }
+    })
   })
   it('草稿保存成功但状态读取失败时保留保存事实，重新读取后才恢复配置操作', async () => {
     const wrapper = mount(AgentManagePage, { attachTo: document.body })

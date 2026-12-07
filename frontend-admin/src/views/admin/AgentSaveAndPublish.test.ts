@@ -646,10 +646,10 @@ it.each(['', ' \n '])('空提示词草稿可保存其他配置，发布拒绝保
   await promptField.setValue(prompt)
   await button('保存草稿').trigger('click')
   await flushPromises()
-  expect(mocks.update).toHaveBeenCalledExactlyOnceWith(
-    'agent-1',
-    expect.objectContaining({ name: '本次配置', system_prompt: prompt, model_config_id: 'model' })
-  )
+  expect(mocks.update).toHaveBeenCalledExactlyOnceWith('agent-1', {
+    name: '本次配置',
+    system_prompt: prompt
+  })
   expect(promptField.props('modelValue')).toBe(prompt)
   expect(button('保存草稿').attributes('disabled')).toBeDefined()
   expect(wrapper.text()).toContain('草稿待发布')
