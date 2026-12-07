@@ -853,8 +853,8 @@ defineExpose({ focusNode, focusCanvas, fitView })
   touch-action: none;
   background-image: radial-gradient(var(--el-border-color) 1px, transparent 1px);
   background-size: 20px 20px;
-  /* 使用系统移动光标，避免嵌入式浏览器无法显示抓取光标。 */
-  cursor: move;
+  /* 画布空白处使用系统箭头，避免嵌入式浏览器切换拖动光标。 */
+  cursor: default;
 }
 .workflow-canvas-world {
   position: absolute;
@@ -922,7 +922,7 @@ defineExpose({ focusNode, focusCanvas, fitView })
   padding: 12px 18px;
   background: transparent;
   color: var(--el-text-color-primary);
-  cursor: move;
+  cursor: pointer;
   text-align: left;
   touch-action: none;
 }
