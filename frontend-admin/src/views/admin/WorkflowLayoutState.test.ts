@@ -276,6 +276,88 @@ describe('工作流布局保存与恢复', () => {
     expect(wrapper.findComponent({ name: 'WorkflowTestPanel' }).props('dirty')).toBe(true)
   })
 
+  it.each([
+    [
+      'input_schema',
+      '{"type":"object","properties":{"amount":{"type":"number","default":999.9999999999999999}}}',
+      'Schema 包含无法精确保留的数值，请检查数值精度和范围。'
+    ],
+    [
+      'output_schema',
+      '{"type":"object","properties":{"amount":{"type":"number"},"\\u0061mount":{"type":"string"}}}',
+      'Schema 包含重复的 JSON 属性，请为每个属性保留一个值。'
+    ]
+  ])('有损治理 Schema 阻止校验、保存和导出，修正后可保存：%s', async (key, invalid, message) => {
+    mocks.save.mockImplementation(async (_id, revision, definition) => ({
+      ...value,
+      revision: revision + 1,
+      definition
+    }))
+    wrapper = mount(WorkflowDetailPage, { attachTo: document.body })
+    await flushPromises()
+    await wrapper.get('#tab-info').trigger('click')
+    const governance = wrapper.getComponent(WorkflowGovernanceFields)
+    await governance.getComponent(ElButton).trigger('click')
+    const editor = governance.get<HTMLTextAreaElement>(`textarea[aria-label="${key}"]`)
+    const blob = vi.fn(function () {
+      return {} as Blob
+    })
+    vi.stubGlobal('Blob', blob)
+    vi.stubGlobal(
+      'URL',
+      class extends URL {
+        static createObjectURL = vi.fn(() => 'blob:workflow-export')
+        static revokeObjectURL = vi.fn()
+      }
+    )
+    const download = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+
+    await editor.setValue(invalid)
+    await flushPromises()
+    expect
+      .soft(governance.findAll('[role="alert"].schema-error').map((item) => item.text()))
+      .toEqual([message])
+    for (const action of ['导出定义', '校验', '保存草稿']) {
+      await button(action).trigger('click')
+      await flushPromises()
+    }
+    expect.soft(editor.element.value).toBe(invalid)
+    expect.soft(blob).not.toHaveBeenCalled()
+    expect.soft(download).not.toHaveBeenCalled()
+    expect.soft(mocks.validate).not.toHaveBeenCalled()
+    expect.soft(mocks.validateContent).not.toHaveBeenCalled()
+    expect.soft(mocks.save).not.toHaveBeenCalled()
+
+    const corrected = {
+      type: 'object',
+      properties: { amount: { type: 'number', default: 999.99 } }
+    }
+    await wrapper.get('#tab-info').trigger('click')
+    await governance.get(`textarea[aria-label="${key}"]`).setValue(JSON.stringify(corrected))
+    await flushPromises()
+    expect(governance.find('[role="alert"].schema-error').exists()).toBe(false)
+    await button('保存草稿').trigger('click')
+    await flushPromises()
+    expect(mocks.save.mock.lastCall?.[2].meta.capability?.[key]).toEqual(corrected)
+  })
+
+  it('治理 Schema 的语法和根类型错误仍提示填写 JSON 对象', async () => {
+    wrapper = mount(WorkflowDetailPage, { attachTo: document.body })
+    await flushPromises()
+    await wrapper.get('#tab-info').trigger('click')
+    const governance = wrapper.getComponent(WorkflowGovernanceFields)
+    await governance.getComponent(ElButton).trigger('click')
+    const editor = governance.get<HTMLTextAreaElement>('textarea[aria-label="input_schema"]')
+    for (const invalid of ['{', '[]']) {
+      await editor.setValue(invalid)
+      await flushPromises()
+      expect(governance.get('[role="alert"].schema-error').text()).toBe(
+        '格式不正确，请填写 JSON 对象。修正前仍使用上一次有效配置。'
+      )
+      expect(editor.element.value).toBe(invalid)
+    }
+  })
+
   it('安装参数的非法数字编辑阻止使用旧值校验、保存、发布、导出或保存后测试', async () => {
     mocks.get.mockResolvedValue({
       ...value,

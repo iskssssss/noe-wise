@@ -103,6 +103,7 @@
 </template>
 <script setup lang="ts">
 import { computed, reactive, watch } from 'vue'
+import { assertJsonValueIntegrity } from '../../utils/jsonValueIntegrity'
 import { recommendedWorkflowCapability } from '../../utils/workflow'
 const props = defineProps<{ modelValue?: Record<string, unknown> | null; readonly?: boolean }>()
 const emit = defineEmits<{
@@ -142,11 +143,18 @@ function updateSchema(key: string, text: string) {
   schemaText[key] = text
   try {
     const value: unknown = JSON.parse(text)
-    if (!value || typeof value !== 'object' || Array.isArray(value)) throw Error('必须为 JSON 对象')
+    if (!value || typeof value !== 'object' || Array.isArray(value)) throw new SyntaxError()
+    assertJsonValueIntegrity(text, {
+      duplicateKey: 'Schema 包含重复的 JSON 属性，请为每个属性保留一个值。',
+      numericPrecision: 'Schema 包含无法精确保留的数值，请检查数值精度和范围。'
+    })
     delete errors[key]
     set(key, value)
-  } catch {
-    errors[key] = '格式不正确，请填写 JSON 对象。修正前仍使用上一次有效配置。'
+  } catch (reason) {
+    errors[key] =
+      reason instanceof Error && !(reason instanceof SyntaxError)
+        ? reason.message
+        : '格式不正确，请填写 JSON 对象。修正前仍使用上一次有效配置。'
   }
   emit('validity-change', !Object.values(errors).some(Boolean))
 }
