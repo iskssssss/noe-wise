@@ -109,6 +109,7 @@ class WorkflowToolOptionsBrowserE2ETest extends ChatExecutionChainE2ETest {
         if ("baseline".equals(mode)) {
             var installed=send("/api/v1/builder/workflows/install-with-receipt","POST",Map.of("request_id",java.util.UUID.randomUUID().toString(),"workflow_id","workflow-tool-options",
                     "expected_definition_version_id",publication.path("definition_version_id").asText(),
+                    "expected_installation_revision","0",
                     "payload",Map.of("config",Map.of(),"custom_prompt","","bindings",Map.of("capabilities",bindings,"workflows",List.of(),"agents",List.of()))),accessToken);
             Files.writeString(evidence.resolve("install-control.json"),installed.body());assertEquals(200,installed.statusCode(),installed.body());
             instance=successData(installed).path("instance_id").asText();
@@ -117,6 +118,8 @@ class WorkflowToolOptionsBrowserE2ETest extends ChatExecutionChainE2ETest {
             var commandBody=captured.path("command"); var receipt=captured.path("receipt");
             assertEquals("workflow-tool-options",receipt.path("workflow_id").asText());
             assertEquals(publication.path("definition_version_id"), commandBody.path("expected_definition_version_id"));
+            assertTrue(commandBody.path("expected_installation_revision").isTextual());
+            assertEquals("0", commandBody.path("expected_installation_revision").asText());
             assertEquals(commandBody.path("request_id").asText(),receipt.path("request_id").asText());
             assertFalse(receipt.path("request_id").asText().isBlank());
             assertTrue(receipt.path("installation_revision").asLong()>0);

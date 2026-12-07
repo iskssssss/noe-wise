@@ -21,6 +21,7 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class WorkflowBuilderInstallationService {
     public static final String PUBLICATION_CHANGED = "WORKFLOW_PUBLICATION_CHANGED";
+    public static final String INSTALLATION_CHANGED = "WORKFLOW_INSTALLATION_CHANGED";
 
     private final WorkflowInstanceMapper instances;
     private final WorkflowInstallationDefinitionService definitions;
@@ -42,17 +43,23 @@ public class WorkflowBuilderInstallationService {
         return install(tenant,workflowId,config,customPrompt,bindings,true);
     }
 
-    /** 安装表单确认的发布版本必须仍是当前版本。 */
+    /** 在安装锁内核对表单所见的发布版本和安装修订。 */
     @Transactional(rollbackFor = Exception.class)
-    public WorkflowInstallResponse installReviewedPublication(long tenant, String workflowId, long expectedDefinition,
-            Map<String, Object> config, String customPrompt, WorkflowInstallationBindings bindings) {
+    public WorkflowInstallResponse installReviewedConfiguration(long tenant, String workflowId, long expectedDefinition,
+            long expectedRevision, Map<String, Object> config, String customPrompt, WorkflowInstallationBindings bindings) {
         installations.lock(tenant, workflowId);
         long definition = definitions.lockPublishedDefinitionVersion(tenant, workflowId);
         if (definition != expectedDefinition) {
             throw new ApiException(HttpStatus.CONFLICT, PUBLICATION_CHANGED,
                     "工作流发布版本已变化，请重新加载安装配置", false);
         }
-        return writeRevision(tenant, workflowId, definition, config, customPrompt, bindings, true);
+        var instance = findInstance(tenant, workflowId);
+        Long currentRevision = instance == null ? Long.valueOf(0) : instance.getInstallationRevision();
+        if (currentRevision == null || currentRevision != expectedRevision) {
+            throw new ApiException(HttpStatus.CONFLICT, INSTALLATION_CHANGED,
+                    "工作流共享安装已更新，请重新加载安装配置", false);
+        }
+        return writeRevision(tenant, workflowId, definition, instance, config, customPrompt, bindings, true);
     }
 
     /** 后台隔离测试使用调用方已核验的精确版本；绝不隐式追随当前发布头。 */
@@ -71,9 +78,7 @@ public class WorkflowBuilderInstallationService {
         long currentDefinition = definitions.lockPublishedDefinitionVersion(tenant, workflowId);
         if (currentDefinition != expectedDefinition)
             throw new ApiException(HttpStatus.CONFLICT, "工作流发布版本已变化，请刷新后重试");
-        String businessId = workflowId + "_" + tenant;
-        var existing = instances.selectOne(new LambdaQueryWrapper<WorkflowInstanceDO>()
-                .eq(WorkflowInstanceDO::getInstanceId, businessId).eq(WorkflowInstanceDO::getTenantId, tenant));
+        var existing = findInstance(tenant, workflowId);
         if (existing != null && existing.getInstallationRevision() == null)
             throw new ApiException(HttpStatus.CONFLICT, "工作流安装修订不可用");
         long currentRevision = existing == null ? 0 : existing.getInstallationRevision();
@@ -90,8 +95,7 @@ public class WorkflowBuilderInstallationService {
             validator.validateForExecution(tenant, existing.getId(), definitionBody, validator.currentBindings(tenant, savedBindings));
         } else {
             install(tenant, workflowId, config, customPrompt, bindings, true);
-            existing = instances.selectOne(new LambdaQueryWrapper<WorkflowInstanceDO>()
-                    .eq(WorkflowInstanceDO::getInstanceId, businessId).eq(WorkflowInstanceDO::getTenantId, tenant));
+            existing = findInstance(tenant, workflowId);
         }
         var target = installations.currentTarget(tenant, existing.getId());
         if (target == null || target.definitionId() != expectedDefinition)
@@ -105,14 +109,19 @@ public class WorkflowBuilderInstallationService {
             WorkflowInstallationBindings bindings,boolean followCurrent) {
         installations.lock(tenant, workflowId);
         long definition = definitions.requirePublishedDefinitionVersion(tenant, workflowId);
-        return writeRevision(tenant, workflowId, definition, config, customPrompt, bindings, followCurrent);
+        return writeRevision(tenant, workflowId, definition, findInstance(tenant, workflowId),
+                config, customPrompt, bindings, followCurrent);
     }
 
-    private WorkflowInstallResponse writeRevision(long tenant, String workflowId, long definition,
+    private WorkflowInstanceDO findInstance(long tenant, String workflowId) {
+        return instances.selectOne(new LambdaQueryWrapper<WorkflowInstanceDO>()
+                .eq(WorkflowInstanceDO::getInstanceId, workflowId + "_" + tenant)
+                .eq(WorkflowInstanceDO::getTenantId, tenant));
+    }
+
+    private WorkflowInstallResponse writeRevision(long tenant, String workflowId, long definition, WorkflowInstanceDO instance,
             Map<String, Object> config, String customPrompt, WorkflowInstallationBindings bindings, boolean followCurrent) {
         String businessId = workflowId + "_" + tenant;
-        var instance = instances.selectOne(new LambdaQueryWrapper<WorkflowInstanceDO>()
-                .eq(WorkflowInstanceDO::getInstanceId, businessId).eq(WorkflowInstanceDO::getTenantId, tenant));
         boolean create = instance == null;
         if (create) {
             instance = new WorkflowInstanceDO();

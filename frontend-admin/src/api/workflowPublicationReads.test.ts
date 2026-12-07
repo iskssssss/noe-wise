@@ -45,13 +45,22 @@ describe('工作流发布摘要与按版本详情读取', () => {
     const post = vi.fn()
     const api = createWorkflowDraftApi({ get, post, put: vi.fn() })
     const bindings = { capabilities: [], workflows: [], agents: [] }
-    await api.installWithReceipt('request-1', 'flow/1', '9007199254740993', bindings, {}, '')
+    await api.installWithReceipt(
+      'request-1',
+      'flow/1',
+      '9007199254740993',
+      '9007199254740995',
+      bindings,
+      {},
+      ''
+    )
     expect(post).toHaveBeenCalledExactlyOnceWith(
       '/builder/workflows/install-with-receipt',
       {
         request_id: 'request-1',
         workflow_id: 'flow/1',
         expected_definition_version_id: '9007199254740993',
+        expected_installation_revision: '9007199254740995',
         payload: { config: {}, custom_prompt: '', bindings }
       },
       { retryOnUnauthorized: false }

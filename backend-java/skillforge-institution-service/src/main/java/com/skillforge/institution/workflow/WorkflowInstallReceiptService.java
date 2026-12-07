@@ -8,6 +8,7 @@ import com.skillforge.core.capability.CapabilityCatalogDatabaseContext;
 import com.skillforge.core.foundation.access.FoundationAccess;
 import com.skillforge.core.shared.exception.ApiException;
 import com.skillforge.core.shared.web.DecimalStringIdDeserializer;
+import com.skillforge.core.shared.web.StrictStringDeserializer;
 import com.skillforge.core.workflow.WorkflowBuilderInstallationService;
 import com.skillforge.core.workflow.dto.request.WorkflowInstallByWorkflowIdRequest;
 import com.skillforge.institution.service.WorkflowManagementService;
@@ -39,13 +40,22 @@ public class WorkflowInstallReceiptService {
                 || command.workflowId().isBlank() || command.expectedDefinitionVersionId() == null
                 || command.payload() == null)
             throw new ApiException(HttpStatus.UNPROCESSABLE_ENTITY, "工作流安装请求无效");
+        String expectedRevision = command.expectedInstallationRevision();
+        if (expectedRevision == null || !expectedRevision.matches("0|[1-9][0-9]{0,18}"))
+            throw new ApiException(HttpStatus.UNPROCESSABLE_ENTITY, "工作流安装修订必须为非负十进制字符串");
+        long revision;
+        try {
+            revision = Long.parseLong(expectedRevision);
+        } catch (NumberFormatException invalid) {
+            throw new ApiException(HttpStatus.UNPROCESSABLE_ENTITY, "工作流安装修订超出范围");
+        }
         access.require("foundation.workflows.create");
         String actor = member(tenant);
         management.require(tenant, command.workflowId(), "manage");
         context.bindTenant(tenant);
         var payload = command.payload();
-        var result = installations.installReviewedPublication(tenant, command.workflowId(),
-                command.expectedDefinitionVersionId(),
+        var result = installations.installReviewedConfiguration(tenant, command.workflowId(),
+                command.expectedDefinitionVersionId(), revision,
                 payload.config() == null ? Map.of() : payload.config(), payload.customPrompt(), payload.bindings());
         if (receipts.insert(tenant, command.requestId().toString(), actor, command.workflowId(),
                 result.instanceId(), result.installationRevision()) != 1)
@@ -72,6 +82,8 @@ public class WorkflowInstallReceiptService {
     public record Command(@JsonProperty("request_id") UUID requestId, @JsonProperty("workflow_id") String workflowId,
             @JsonProperty("expected_definition_version_id")
             @JsonDeserialize(using = DecimalStringIdDeserializer.class) Long expectedDefinitionVersionId,
+            @JsonProperty("expected_installation_revision")
+            @JsonDeserialize(using = StrictStringDeserializer.class) String expectedInstallationRevision,
             WorkflowInstallByWorkflowIdRequest payload) { }
     public record Receipt(@JsonProperty("request_id") UUID requestId, @JsonProperty("workflow_id") String workflowId,
             @JsonProperty("instance_id") String instanceId,

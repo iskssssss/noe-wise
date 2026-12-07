@@ -21,7 +21,8 @@ public class WorkflowInstallReceiptController {
         try { return ApiResponses.wrap(service.install(Long.parseLong(TenantIds.requireTenantId()), command)); }
         catch (ApiException failure) {
             if (!failure.getStatus().is4xxClientError() || failure.getStatus().value() == 408
-                    || WorkflowBuilderInstallationService.PUBLICATION_CHANGED.equals(failure.getCode())) throw failure;
+                    || WorkflowBuilderInstallationService.PUBLICATION_CHANGED.equals(failure.getCode())
+                    || WorkflowBuilderInstallationService.INSTALLATION_CHANGED.equals(failure.getCode())) throw failure;
             throw new ApiException(failure.getStatus(), "WORKFLOW_INSTALL_REJECTED", String.valueOf(failure.getDetail()), false);
         }
     }

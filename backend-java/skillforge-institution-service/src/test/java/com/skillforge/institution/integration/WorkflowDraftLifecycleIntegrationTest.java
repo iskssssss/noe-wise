@@ -601,18 +601,22 @@ class WorkflowDraftLifecycleIntegrationTest extends AbstractIntegrationTest {
         String lookup = BUILDER + "/install-with-receipt/result?workflow_id=install-receipt-flow&request_id=" + id;
         assertEquals(204, send("GET", lookup, null, null).statusCode());
         var command = Map.of("request_id", id, "workflow_id", "install-receipt-flow",
-                "expected_definition_version_id", definitionVersion, "payload", Map.of("config", Map.of()));
+                "expected_definition_version_id", definitionVersion, "expected_installation_revision", "0",
+                "payload", Map.of("config", Map.of()));
         var first = send("POST", BUILDER + "/install-with-receipt", command, null);
         assertEquals(200, first.statusCode(), first.body());
         var receipt = json.readTree(first.body()).path("data");
         assertEquals("1", receipt.path("installation_revision").asText());
-        var again = send("POST", BUILDER + "/install-with-receipt", command, null);
+        var duplicateIdentity = new java.util.LinkedHashMap<>(command);
+        duplicateIdentity.put("expected_installation_revision", "1");
+        var again = send("POST", BUILDER + "/install-with-receipt", duplicateIdentity, null);
         assertEquals(500, again.statusCode(), again.body());
         assertEquals(receipt, json.readTree(send("GET", lookup, null, null).body()).path("data"));
         String next = java.util.UUID.randomUUID().toString();
         var second = send("POST", BUILDER + "/install-with-receipt",
                 Map.of("request_id", next, "workflow_id", "install-receipt-flow",
-                        "expected_definition_version_id", definitionVersion, "payload", Map.of("config", Map.of())), null);
+                        "expected_definition_version_id", definitionVersion, "expected_installation_revision", "1",
+                        "payload", Map.of("config", Map.of())), null);
         assertEquals(200, second.statusCode(), second.body());
         assertEquals("2", json.readTree(second.body()).path("data").path("installation_revision").asText());
         assertEquals(receipt, json.readTree(send("GET", lookup, null, null).body()).path("data"));
@@ -652,6 +656,7 @@ class WorkflowDraftLifecycleIntegrationTest extends AbstractIntegrationTest {
         String staleId = java.util.UUID.randomUUID().toString();
         var staleCommand = Map.of("request_id", staleId, "workflow_id", workflowId,
                 "expected_definition_version_id", Long.toString(first.definitionVersionId()),
+                "expected_installation_revision", "0",
                 "payload", Map.of("config", Map.of("route_mode", "v1_default")));
         graph.put("meta", Map.of("capability", capability, "config_schema",
                 List.of(Map.of("key", "route_mode", "type", "string", "default", "v2_default"))));
@@ -666,10 +671,12 @@ class WorkflowDraftLifecycleIntegrationTest extends AbstractIntegrationTest {
         assertEquals(409, rejected.statusCode(), rejected.body());
         assertEquals("WORKFLOW_PUBLICATION_CHANGED", json.readTree(rejected.body()).path("code").asText());
         var missingVersion = send("POST", installPath, Map.of("request_id", java.util.UUID.randomUUID().toString(),
-                "workflow_id", workflowId, "payload", Map.of("config", Map.of("route_mode", "v2_default"))), null);
+                "workflow_id", workflowId, "expected_installation_revision", "0",
+                "payload", Map.of("config", Map.of("route_mode", "v2_default"))), null);
         assertEquals(422, missingVersion.statusCode(), missingVersion.body());
         var numericVersion = send("POST", installPath, Map.of("request_id", java.util.UUID.randomUUID().toString(),
                 "workflow_id", workflowId, "expected_definition_version_id", current.definitionVersionId(),
+                "expected_installation_revision", "0",
                 "payload", Map.of("config", Map.of("route_mode", "v2_default"))), null);
         assertEquals(400, numericVersion.statusCode(), numericVersion.body());
         assertEquals(204, send("GET", lookup + staleId, null, null).statusCode());
@@ -680,6 +687,7 @@ class WorkflowDraftLifecycleIntegrationTest extends AbstractIntegrationTest {
         String currentId = java.util.UUID.randomUUID().toString();
         var accepted = send("POST", installPath, Map.of("request_id", currentId, "workflow_id", workflowId,
                 "expected_definition_version_id", Long.toString(current.definitionVersionId()),
+                "expected_installation_revision", "0",
                 "payload", Map.of("config", Map.of("route_mode", "v2_default"))), null);
         assertEquals(200, accepted.statusCode(), accepted.body());
         var receipt = json.readTree(accepted.body()).path("data");
@@ -696,6 +704,69 @@ class WorkflowDraftLifecycleIntegrationTest extends AbstractIntegrationTest {
         assertEquals(List.of(Map.of("instance_id", receipt.path("instance_id").asText(), "installation_revision", 1L,
                 "definition_version_id", current.definitionVersionId(), "route_mode", "v2_default")), installed);
         assertEquals(1, queryCount(jdbc, tenantId, "SELECT count(*) FROM nw_workflow_install_receipts WHERE tenant_id=?", tenant));
+    }
+
+    @Test
+    void installationReceiptRejectsStaleInstallationWithoutOverwritingCurrentConfiguration() throws Exception {
+        long tenant = Long.parseLong(tenantId);
+        String workflowId = "install-reviewed-revision";
+        var graph = Map.of("entry", "start",
+                "nodes", List.of(Map.of("id", "start", "type", "start"), Map.of("id", "end", "type", "end")),
+                "edges", List.of(Map.of("from", "start", "to", "end")),
+                "meta", Map.of("capability", Map.of("model_invocable", true, "user_invocable", false,
+                        "input_schema", Map.of(), "output_schema", Map.of(), "supports_hitl", false,
+                        "export_fields", List.of(), "timeout_ms", 30000, "concurrency_safe", true),
+                        "config_schema", List.of(Map.of("key", "threshold", "type", "number", "default", 500))));
+        var created = builder("POST", "", Map.of("workflow_id", workflowId, "definition", graph),
+                null, WorkflowDraftResponse.class);
+        var publication = publishThroughHttp(workflowId, created.revision());
+        String definitionVersion = Long.toString(publication.definitionVersionId());
+        String installPath = BUILDER + "/install-with-receipt";
+        String lookup = installPath + "/result?workflow_id=" + workflowId + "&request_id=";
+        var firstCommand = Map.of("request_id", java.util.UUID.randomUUID().toString(), "workflow_id", workflowId,
+                "expected_definition_version_id", definitionVersion, "expected_installation_revision", "0",
+                "payload", Map.of("config", Map.of("threshold", 500)));
+        var missingRevision = new java.util.LinkedHashMap<>(firstCommand);
+        missingRevision.remove("expected_installation_revision");
+        var missing = send("POST", installPath, missingRevision, null);
+        assertEquals(422, missing.statusCode(), missing.body());
+        var numericRevision = new java.util.LinkedHashMap<>(firstCommand);
+        numericRevision.put("expected_installation_revision", 0);
+        var numeric = send("POST", installPath, numericRevision, null);
+        assertEquals(400, numeric.statusCode(), numeric.body());
+
+        var first = send("POST", installPath, firstCommand, null);
+        assertEquals(200, first.statusCode(), first.body());
+        var firstReceipt = json.readTree(first.body()).path("data");
+        assertEquals("1", firstReceipt.path("installation_revision").asText());
+        String nextId = java.util.UUID.randomUUID().toString();
+        var current = send("POST", installPath, Map.of("request_id", nextId, "workflow_id", workflowId,
+                "expected_definition_version_id", definitionVersion, "expected_installation_revision", "1",
+                "payload", Map.of("config", Map.of("threshold", 1000), "custom_prompt", "当前提示")), null);
+        assertEquals(200, current.statusCode(), current.body());
+        var currentReceipt = json.readTree(current.body()).path("data");
+        assertEquals("2", currentReceipt.path("installation_revision").asText());
+        assertEquals(firstReceipt.path("instance_id"), currentReceipt.path("instance_id"));
+
+        String staleId = java.util.UUID.randomUUID().toString();
+        var stale = send("POST", installPath, Map.of("request_id", staleId, "workflow_id", workflowId,
+                "expected_definition_version_id", definitionVersion, "expected_installation_revision", "1",
+                "payload", Map.of("config", Map.of("threshold", 500), "custom_prompt", "过期提示")), null);
+        assertEquals(409, stale.statusCode(), stale.body());
+        assertEquals("WORKFLOW_INSTALLATION_CHANGED", json.readTree(stale.body()).path("code").asText());
+        assertEquals(204, send("GET", lookup + staleId, null, null).statusCode());
+        assertEquals(currentReceipt, json.readTree(send("GET", lookup + nextId, null, null).body()).path("data"));
+        var active = queryRows(jdbc, tenantId, """
+                SELECT i.installation_revision, r.definition_version_id,
+                       r.config->>'threshold' AS threshold, r.custom_prompt
+                FROM nw_workflow_instances i JOIN nw_workflow_installation_revisions r
+                  ON r.tenant_id=i.tenant_id AND r.instance_id=i.id AND r.installation_revision=i.installation_revision
+                WHERE i.tenant_id=? AND i.instance_id=?
+                """, tenant, currentReceipt.path("instance_id").asText());
+        assertEquals(List.of(Map.of("installation_revision", 2L, "definition_version_id", publication.definitionVersionId(),
+                "threshold", "1000", "custom_prompt", "当前提示")), active);
+        assertEquals(2, queryCount(jdbc, tenantId, "SELECT count(*) FROM nw_workflow_installation_revisions WHERE tenant_id=?", tenant));
+        assertEquals(2, queryCount(jdbc, tenantId, "SELECT count(*) FROM nw_workflow_install_receipts WHERE tenant_id=?", tenant));
     }
 
     @Test

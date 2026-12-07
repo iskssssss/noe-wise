@@ -206,6 +206,7 @@ describe('工作流安装只读取声明的依赖', () => {
     expect(mocks.install).toHaveBeenCalledWith(
       'flow',
       '44',
+      '3',
       { capabilities: [], workflows: [], agents: [] },
       { label: '', enabled: false },
       '保留的安装提示'
@@ -280,6 +281,7 @@ describe('工作流安装只读取声明的依赖', () => {
     expect(mocks.install).toHaveBeenCalledWith(
       'flow',
       '44',
+      '0',
       expect.objectContaining({
         capabilities: [expect.objectContaining({ tool_deployment_id: 'only' })]
       }),
@@ -357,6 +359,7 @@ describe('工作流安装只读取声明的依赖', () => {
     expect(mocks.install).toHaveBeenCalledWith(
       'flow',
       '44',
+      '0',
       expect.objectContaining({
         capabilities: [expect.objectContaining({ tool_deployment_id: 'only' })]
       }),
@@ -422,7 +425,8 @@ describe('工作流安装只读取声明的依赖', () => {
       .at(-1)!
       .trigger('click')
     await flushPromises()
-    expect(mocks.install.mock.calls[0]![2]).toEqual({
+    expect(mocks.install.mock.calls[0]![2]).toBe('0')
+    expect(mocks.install.mock.calls[0]![3]).toEqual({
       capabilities: [
         {
           slot: 'required',
@@ -505,6 +509,7 @@ describe('工作流安装只读取声明的依赖', () => {
     expect(mocks.install).toHaveBeenCalledExactlyOnceWith(
       'flow',
       '44',
+      '0',
       {
         capabilities: [
           {
@@ -615,6 +620,7 @@ describe('工作流安装只读取声明的依赖', () => {
       expect(mocks.install).toHaveBeenCalledExactlyOnceWith(
         'flow',
         '44',
+        '0',
         { capabilities: [], workflows: [], agents: [] },
         { cleared: '', untouched: '保留默认内容' },
         ''
@@ -719,6 +725,7 @@ describe('工作流安装只读取声明的依赖', () => {
     expect(mocks.install).toHaveBeenCalledExactlyOnceWith(
       'flow',
       first,
+      '0',
       { capabilities: [], workflows: [], agents: [] },
       { note: '原表单未提交内容' },
       ''
@@ -756,10 +763,101 @@ describe('工作流安装只读取声明的依赖', () => {
     expect(mocks.install).toHaveBeenLastCalledWith(
       'flow',
       second,
+      '0',
       { capabilities: [], workflows: [], agents: [] },
       { new_note: '核对后的新配置' },
       ''
     )
+  })
+
+  it('共享安装修订冲突保留本地配置，确认重新加载后以实际安装修订回填', async () => {
+    published({ config_schema: [{ key: 'threshold', type: 'integer', label: '阈值' }] })
+    const existing = {
+      id: '42',
+      workflowId: 'flow',
+      instanceId: 'flow_7',
+      installationRevision: '3',
+      config: { threshold: 500 },
+      customPrompt: '原安装备注'
+    }
+    mocks.instances.mockResolvedValue({ items: [existing] })
+    mocks.install.mockRejectedValueOnce(
+      new HttpClientError({
+        status: 409,
+        code: 'WORKFLOW_INSTALLATION_CHANGED',
+        userMessage: '共享安装已更新'
+      })
+    )
+    const confirmation = vi
+      .spyOn(ElMessageBox, 'confirm')
+      .mockResolvedValue('confirm' as Awaited<ReturnType<typeof ElMessageBox.confirm>>)
+    await openInstall()
+    const button = (name: string) =>
+      wrapper
+        .findAllComponents(ElButton)
+        .filter((item) => item.text() === name)
+        .at(-1)!
+    const field = (name: string) =>
+      wrapper
+        .findAllComponents(ElFormItem)
+        .find((item) => item.props('label') === name)!
+        .getComponent(ElInput)
+    const threshold = () => field('阈值（可选）')
+    const prompt = () => field('自定义提示')
+    expect(document.body.textContent).toContain('当前已安装，修订 3')
+    await threshold().get('input').setValue('900')
+    await prompt().get('textarea').setValue('本地未提交备注')
+    mocks.instances.mockResolvedValue({
+      items: [
+        {
+          ...existing,
+          installationRevision: '4',
+          config: { threshold: 1000 },
+          customPrompt: '同事已保存的备注'
+        }
+      ]
+    })
+    const update = button('更新共享安装')
+    await update.trigger('click')
+    await flushPromises()
+
+    expect(threshold().props('modelValue')).toBe('900')
+    expect(prompt().props('modelValue')).toBe('本地未提交备注')
+    expect(update.props('disabled')).toBe(true)
+    expect
+      .soft(mocks.install)
+      .toHaveBeenCalledExactlyOnceWith(
+        'flow',
+        '44',
+        '3',
+        { capabilities: [], workflows: [], agents: [] },
+        { threshold: 900 },
+        '本地未提交备注'
+      )
+    expect.soft(sessionStorage.length).toBe(0)
+    expect(mocks.installReceipt).not.toHaveBeenCalled()
+    expect(mocks.instances).toHaveBeenCalledOnce()
+    await update.trigger('click')
+    await flushPromises()
+    expect(mocks.install).toHaveBeenCalledOnce()
+
+    const reload = button('重新加载安装配置')
+    confirmation.mockRejectedValueOnce('cancel')
+    await reload.trigger('click')
+    await flushPromises()
+    expect(mocks.instances).toHaveBeenCalledOnce()
+    expect(threshold().props('modelValue')).toBe('900')
+    expect(prompt().props('modelValue')).toBe('本地未提交备注')
+    expect(update.props('disabled')).toBe(true)
+
+    await reload.trigger('click')
+    await flushPromises()
+    expect(mocks.instances).toHaveBeenCalledTimes(2)
+    expect(mocks.install).toHaveBeenCalledOnce()
+    expect(document.body.textContent).toContain('当前已安装，修订 4')
+    expect(threshold().props('modelValue')).toBe('1000')
+    expect(prompt().props('modelValue')).toBe('同事已保存的备注')
+    expect(update.props('disabled')).toBe(false)
   })
 
   it('重新进入时自动核对原安装回执，不重复安装', async () => {
@@ -829,6 +927,7 @@ describe('工作流安装只读取声明的依赖', () => {
     expect(mocks.install).toHaveBeenLastCalledWith(
       'flow',
       '44',
+      '0',
       { capabilities: [], workflows: [], agents: [] },
       { note: '保留安装草稿' },
       ''
@@ -990,6 +1089,7 @@ describe('工作流安装只读取声明的依赖', () => {
     expect(mocks.install).toHaveBeenCalledWith(
       'flow',
       '44',
+      '0',
       expect.objectContaining({
         capabilities: expect.arrayContaining([
           expect.objectContaining({
@@ -1061,6 +1161,7 @@ describe('工作流安装只读取声明的依赖', () => {
     expect(mocks.install).toHaveBeenCalledWith(
       'flow',
       '44',
+      '0',
       {
         capabilities: [
           {
