@@ -4061,6 +4061,89 @@ it('尚未发布时明确说明发布后可试用并禁用入口', async () => {
   expect(mocks.push).not.toHaveBeenCalled()
 })
 
+it('发布历史区分首次读取中、首次失败与已确认的空列表', async () => {
+  mocks.get.mockResolvedValue({ ...(await mocks.get()), status: 'draft', published_revision: null })
+  let rejectFirstRead!: (reason: Error) => void
+  mocks.publications.mockReturnValueOnce(new Promise((_, reject) => (rejectFirstRead = reject)))
+  const wrapper = mount(AgentManagePage, {
+    attachTo: document.body,
+    global: { stubs: { RouterLink: true } }
+  })
+  wrappers.push(wrapper)
+  await flushPromises()
+  await wrapper.get('#tab-history').trigger('click')
+  await flushPromises()
+  const history = wrapper.get('#pane-history')
+  expect(mocks.publications).toHaveBeenCalledExactlyOnceWith('agent-1')
+  expect.soft(history.text()).toContain('正在读取发布历史')
+  expect.soft(history.text()).not.toContain('尚无发布记录')
+
+  rejectFirstRead(new Error('历史暂不可读'))
+  await flushPromises()
+  expect.soft(history.text()).toContain('发布历史尚未读取成功，请点击刷新历史重试')
+  expect.soft(history.text()).not.toContain('尚无发布记录')
+  const refresh = button(wrapper, '刷新历史')
+  expect(refresh.attributes('disabled')).toBeUndefined()
+
+  await refresh.trigger('click')
+  await flushPromises()
+  expect(mocks.publications).toHaveBeenCalledTimes(2)
+  expect(history.text()).toContain('尚无发布记录')
+  expect(history.text()).not.toContain('发布历史尚未读取成功')
+})
+
+it('刷新发布历史失败时保留原记录并标明上次状态，重试后更新当前发布', async () => {
+  const previous = {
+    revision_id: 'revision-2',
+    revision: 2,
+    name: '客服旧版本',
+    published_at: '2026-10-30T10:00:00Z',
+    current: true
+  }
+  const latest = {
+    ...previous,
+    revision_id: 'revision-3',
+    revision: 3,
+    name: '客服新版本',
+    published_at: '2026-10-31T10:00:00Z'
+  }
+  let rejectRefresh!: (reason: Error) => void
+  mocks.publications
+    .mockResolvedValueOnce({ items: [previous] })
+    .mockReturnValueOnce(new Promise((_, reject) => (rejectRefresh = reject)))
+    .mockResolvedValueOnce({ items: [latest, { ...previous, current: false }] })
+  const wrapper = mount(AgentManagePage, {
+    attachTo: document.body,
+    global: { stubs: { RouterLink: true } }
+  })
+  wrappers.push(wrapper)
+  await flushPromises()
+  await wrapper.get('#tab-history').trigger('click')
+  await flushPromises()
+  const history = wrapper.get('#pane-history')
+  const row = (name: string) => history.findAll('tbody tr').find((tr) => tr.text().includes(name))
+  const refresh = button(wrapper, '刷新历史')
+  expect(row(previous.name)?.text()).toContain('当前发布')
+
+  await refresh.trigger('click')
+  await flushPromises()
+  expect.soft(row(previous.name)?.text()).toContain('待核对')
+  expect.soft(row(previous.name)?.text()).not.toContain('当前发布')
+  rejectRefresh(new Error('历史暂不可读'))
+  await flushPromises()
+  expect.soft(history.text()).toContain('发布历史刷新失败，以下保留上次读取的结果。')
+  expect.soft(row(previous.name)?.text()).toContain('待核对')
+  expect.soft(row(previous.name)?.text()).not.toContain('当前发布')
+
+  await refresh.trigger('click')
+  await flushPromises()
+  expect(mocks.publications).toHaveBeenCalledTimes(3)
+  expect(row(latest.name)?.text()).toContain('当前发布')
+  expect(row(previous.name)?.text()).toContain('历史发布')
+  expect(history.text()).not.toContain('发布历史刷新失败')
+  expect(history.text()).not.toContain('待核对')
+})
+
 it('配置页发布不读取历史，打开历史失败也不回退发布或重发POST', async () => {
   mocks.permissions.push('foundation.agents.publish')
   mocks.publishWithReceipt.mockImplementation(async (command) => ({

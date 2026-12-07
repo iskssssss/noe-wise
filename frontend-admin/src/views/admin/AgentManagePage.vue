@@ -437,8 +437,30 @@
             </ElForm>
           </section></ElTabPane
         ><ElTabPane label="发布历史" name="history">
-          <ElButton :disabled="busy" @click="loadPublications('history')">刷新历史</ElButton>
-          <ElTable :data="publications" row-key="revision_id" empty-text="尚无发布记录">
+          <ElButton
+            :disabled="busy"
+            :loading="publicationHistory.loading.value"
+            @click="loadPublications('history')"
+            >刷新历史</ElButton
+          >
+          <p
+            v-if="publicationHistory.error.value && publications"
+            class="admin-muted"
+            role="status"
+          >
+            发布历史刷新失败，以下保留上次读取的结果。
+          </p>
+          <ElTable
+            :data="publications ?? []"
+            row-key="revision_id"
+            :empty-text="
+              publicationHistory.loading.value
+                ? '正在读取发布历史'
+                : publications
+                  ? '尚无发布记录'
+                  : '发布历史尚未读取成功，请点击刷新历史重试'
+            "
+          >
             <ElTableColumn prop="revision" label="发布修订" width="110" />
             <ElTableColumn prop="name" label="名称" min-width="160" show-overflow-tooltip />
             <ElTableColumn prop="published_at" label="发布时间" min-width="190"
@@ -448,7 +470,11 @@
             >
             <ElTableColumn label="生效状态" width="120"
               ><template #default="{ row }">{{
-                row.current ? '当前发布' : '历史发布'
+                row.current
+                  ? publicationHistory.loading.value || publicationHistory.error.value
+                    ? '待核对'
+                    : '当前发布'
+                  : '历史发布'
               }}</template></ElTableColumn
             >
             <ElTableColumn label="操作" width="190"
@@ -2042,14 +2068,11 @@ async function refreshAgent() {
     }
   })
 }
-const publicationHistory = useResource(
-  async () => (await api.agents.revisions(id.value)).items,
-  [] as AgentPublication[]
-)
+const publicationHistory = useResource(async () => (await api.agents.revisions(id.value)).items)
 const publications = publicationHistory.data
 watch(publicationOwner, () => {
   publicationHistory.invalidate()
-  publications.value = []
+  publications.value = undefined
   publicationHistory.error.value = ''
 })
 const publicationDetail = ref<AgentDetail>(),
