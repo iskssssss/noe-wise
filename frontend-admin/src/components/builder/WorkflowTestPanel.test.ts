@@ -1138,6 +1138,69 @@ describe('真实Workflow测试面板边界', () => {
     await expectCleanLeave()
   })
 
+  it.each([
+    { scenario: '移除默认值时清空未编辑消息', removeProperty: false, edits: [], expected: '' },
+    { scenario: '移除消息属性时清空未编辑消息', removeProperty: true, edits: [], expected: '' },
+    {
+      scenario: '移除消息属性时保留显式输入',
+      removeProperty: true,
+      edits: ['用户填写的消息'],
+      expected: '用户填写的消息'
+    },
+    {
+      scenario: '移除默认值时保留与旧默认值相同的显式输入',
+      removeProperty: false,
+      edits: ['临时消息', '默认测试消息'],
+      expected: '默认测试消息'
+    },
+    { scenario: '移除默认值时保留显式清空', removeProperty: false, edits: [''], expected: '' }
+  ])('重新打开下一草稿修订的测试面板时$scenario', async ({ removeProperty, edits, expected }) => {
+    mocks.options.mockImplementation(async (_workflow, source: WorkflowTestSource) => {
+      const value = options(source)
+      if (source.kind === 'draft' && source.draftRevision === 8) {
+        const properties = { ...(value.inputSchema.properties as Record<string, unknown>) }
+        if (removeProperty) {
+          delete properties.user_input
+          value.inputSchema.required = ['count']
+        } else {
+          properties.user_input = { type: 'string' }
+        }
+        value.inputSchema.properties = properties
+      }
+      return value
+    })
+    mocks.create.mockImplementation(async (input) =>
+      receipt({ source: options(input.source).source })
+    )
+    const wrapper = render()
+    await flushPromises()
+    const message = () => dom().get<HTMLTextAreaElement>('textarea[aria-label="测试消息"]')
+    expect(message().element.value).toBe('默认测试消息')
+    for (const edit of edits) await message().setValue(edit)
+    await wrapper.setProps({ modelValue: false })
+    await wrapper.setProps({ draftRevision: 8, modelValue: true })
+    await flushPromises()
+
+    expect(mocks.options.mock.lastCall?.[1]).toEqual({ kind: 'draft', draftRevision: 8 })
+    expect.soft(message().element.value).toBe(expected)
+    if (!edits.length) await expectCleanLeave()
+    await dom().get('form').trigger('submit')
+    await flushPromises()
+    if (expected) {
+      expect(mocks.create).toHaveBeenCalledOnce()
+      expect(mocks.create.mock.lastCall?.[0]).toMatchObject({
+        source: { kind: 'draft', draftRevision: 8 },
+        userInput: expected
+      })
+    } else {
+      expect.soft(mocks.create).not.toHaveBeenCalled()
+      expect.soft(mocks.submit).not.toHaveBeenCalled()
+      await vi.waitFor(() =>
+        expect(dom().get('.el-form-item__error').text()).toBe('请填写测试消息')
+      )
+    }
+  })
+
   it('同一来源读取选项失败后重试保留已确认的业务默认值和显式覆盖', async () => {
     const wrapper = render()
     await flushPromises()

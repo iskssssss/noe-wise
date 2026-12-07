@@ -716,15 +716,16 @@ async function readOptions() {
       }
     const message = (value.inputSchema.properties as Record<string, unknown> | undefined)
       ?.user_input
-    if (
-      !userInputEdited.value &&
-      message &&
-      typeof message === 'object' &&
-      'default' in message &&
-      typeof message.default === 'string'
-    ) {
-      userInput.value = message.default
-      if (baseline) baseline.userInput = message.default
+    if (!userInputEdited.value) {
+      const defaultMessage =
+        message &&
+        typeof message === 'object' &&
+        'default' in message &&
+        typeof message.default === 'string'
+          ? message.default
+          : ''
+      userInput.value = defaultMessage
+      if (baseline) baseline.userInput = defaultMessage
     }
     if (useJson.value && !parameterJsonEdited.value)
       parameterJson.value = JSON.stringify(formParameters(true), null, 2)
