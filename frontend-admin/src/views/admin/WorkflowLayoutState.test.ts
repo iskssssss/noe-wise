@@ -2122,6 +2122,7 @@ describe('工作流布局保存与恢复', () => {
     expect(mocks.install).toHaveBeenCalledWith(
       'flow',
       '44',
+      '0',
       {
         capabilities: [
           {
